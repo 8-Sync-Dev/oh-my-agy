@@ -1,0 +1,12 @@
+{
+  "name": "oh-my-agy",
+  "version": "0.2.0",
+  "description": "Real-time token & USD cost HUD, 5h/weekly quota bars (/usage), dynamic terminal title, budget hooks & YOLO mode for Antigravity CLI (agy)",
+  "author": {
+    "name": "8-Sync-Dev",
+    "url": "https://github.com/8-Sync-Dev"
+  },
+  "homepage": "https://github.com/8-Sync-Dev/oh-my-agy",
+  "repository": "https://github.com/8-Sync-Dev/oh-my-agy",
+  "logo": "assets/logo.svg"
+}

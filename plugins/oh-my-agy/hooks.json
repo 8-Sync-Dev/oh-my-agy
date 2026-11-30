@@ -1,0 +1,32 @@
+{
+  "oh-my-agy-telemetry": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/hook-runner.sh SessionStart",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./scripts/hook-runner.sh PreInvocation",
+        "timeout": 5
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "./scripts/hook-runner.sh PostInvocation",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./scripts/hook-runner.sh Stop",
+        "timeout": 5
+      }
+    ]
+  }
+}
