@@ -4,7 +4,7 @@
   <p><strong>Official Autonomous Long-Horizon Harness &amp; Real-Time Usage / 5h-Weekly Quota / Cost HUD for Google Antigravity CLI (<code>agy</code>)</strong></p>
 
   <p>
-    <a href="https://github.com/8-Sync-Dev/oh-my-agy/releases"><img src="https://img.shields.io/badge/release-v1.0.0-38BDF8?style=flat-square" alt="Release v1.0.0" /></a>
+    <a href="https://github.com/8-Sync-Dev/oh-my-agy/releases"><img src="https://img.shields.io/badge/release-v1.0.1-38BDF8?style=flat-square" alt="Release v1.0.1" /></a>
     <img src="https://img.shields.io/badge/rust-pure%20std%20(0%20deps)-F97316?style=flat-square&logo=rust" alt="Zero-Dependency Rust" />
     <img src="https://img.shields.io/badge/startup-%3C1ms-34D399?style=flat-square" alt="Sub-millisecond startup" />
     <img src="https://img.shields.io/badge/agy%20plugin-4%20skills%20%C2%B7%205%20agents%20%C2%B7%20hooks-A855F7?style=flat-square" alt="Antigravity Plugin" />
@@ -14,7 +14,7 @@
 
 ---
 
-**`oh-my-agy` v1.0.0** turns **Google Antigravity CLI (`agy`)** into an unstoppable **Full-YOLO Autonomous Long-Horizon Engineering Harness** paired with a blazing-fast (`<1ms`, zero-dependency Rust) **real-time HUD** for **5-hour & weekly quotas (`/usage`)**, **USD session/subagent/daily cost**, **dynamic terminal title**, and **zero-token budget alerts**.
+**`oh-my-agy` v1.0.1** turns **Google Antigravity CLI (`agy`)** into an unstoppable **Full-YOLO Autonomous Long-Horizon Engineering Harness** paired with a blazing-fast (`<1ms`, zero-dependency Rust) **real-time HUD** for **5-hour & weekly quotas (`/usage`)**, **USD session/subagent/daily cost**, **dynamic terminal title**, and **zero-token budget alerts**.
 
 ## 🚀 The 6 Official Harness Pillars
 
@@ -52,10 +52,20 @@ mission M:3/25 | cost $0.421 (sub $0.0520) | today $1.84/$10.00 | ctx [#.......]
 
 ### Full Harness + Binary + Statusline + Title + Plugin (Recommended)
 
+**Linux / macOS:**
+
 ```bash
 git clone https://github.com/8-Sync-Dev/oh-my-agy.git
 cd oh-my-agy
 ./install.sh --harness
+```
+
+**Windows (PowerShell):**
+
+```powershell
+git clone https://github.com/8-Sync-Dev/oh-my-agy.git
+cd oh-my-agy
+.\install.ps1 -Harness
 ```
 
 ### Install Plugin Only via `agy` CLI

@@ -95,7 +95,7 @@ COMMANDS:
                              Options: --harness --yolo --settings-path <file> --bin-dir <dir>
   uninstall [--settings-path <file>]
                              Remove oh-my-agy statusLine/title entries from settings.json
-  doctor [options]           Check installation, settings.json, config, and ledger health
+  doctor [options]           Check installation, settings.json, config, and ledger health (alias: `status`)
 "#
     );
 }
@@ -153,7 +153,7 @@ fn main() {
         "budget" => cmd_budget(&data_dir, rest),
         "install" => cmd_install(&data_dir, rest),
         "uninstall" => cmd_uninstall(rest),
-        "doctor" => cmd_doctor(&data_dir, rest),
+        "doctor" | "status" => cmd_doctor(&data_dir, rest),
         other => {
             eprintln!("error: unknown command '{}'. Run `oh-my-agy --help`.", other);
             2
@@ -724,6 +724,37 @@ fn cmd_harness(args: &[String]) -> i32 {
     }
 }
 
+fn run_agy_status(cwd: &Path, args: &[&str]) -> io::Result<process::ExitStatus> {
+    match process::Command::new("agy")
+        .current_dir(cwd)
+        .args(args)
+        .status()
+    {
+        Ok(st) => Ok(st),
+        #[cfg(windows)]
+        Err(e) if e.kind() == io::ErrorKind::NotFound => process::Command::new("cmd")
+            .current_dir(cwd)
+            .arg("/C")
+            .arg("agy")
+            .args(args)
+            .status(),
+        Err(e) => Err(e),
+    }
+}
+
+fn run_agy_output(args: &[&str]) -> io::Result<process::Output> {
+    match process::Command::new("agy").args(args).output() {
+        Ok(out) => Ok(out),
+        #[cfg(windows)]
+        Err(e) if e.kind() == io::ErrorKind::NotFound => process::Command::new("cmd")
+            .arg("/C")
+            .arg("agy")
+            .args(args)
+            .output(),
+        Err(e) => Err(e),
+    }
+}
+
 fn cmd_run(args: &[String]) -> i32 {
     let mut cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut verify_cmd: Option<String> = None;
@@ -792,12 +823,10 @@ fn cmd_run(args: &[String]) -> i32 {
         return 1;
     }
 
-    let mut cmd = process::Command::new("agy");
-    cmd.current_dir(&cwd);
-    cmd.arg("--dangerously-skip-permissions");
-    cmd.args(["--mode", "auto"]);
+    let mut agy_args: Vec<&str> = vec!["--dangerously-skip-permissions", "--mode", "auto"];
     if let Some(eff) = &effort {
-        cmd.args(["--effort", eff]);
+        agy_args.push("--effort");
+        agy_args.push(eff.as_str());
     }
     let prompt = format!(
         "/long-horizon Execute this autonomous long-horizon mission end-to-end without stopping until verified:\n\nGoal: {}\nVerification Gate: {}\nMax Loops: {}",
@@ -806,12 +835,14 @@ fn cmd_run(args: &[String]) -> i32 {
         max_loops
     );
     if headless {
-        cmd.args(["-p", &prompt]);
+        agy_args.push("-p");
+        agy_args.push(&prompt);
     } else {
-        cmd.args(["-i", &prompt]);
+        agy_args.push("-i");
+        agy_args.push(&prompt);
     }
 
-    match cmd.status() {
+    match run_agy_status(&cwd, &agy_args) {
         Ok(st) => st.code().unwrap_or(0),
         Err(e) => {
             eprintln!("error: failed to launch `agy`: {}", e);
@@ -837,10 +868,7 @@ fn cmd_usage(data_dir: &Path, args: &[String]) -> i32 {
 
     let mut ledger = Ledger::load(data_dir);
     if !cached_only {
-        if let Ok(output) = process::Command::new("agy")
-            .args(["-p", "/usage", "--output-format", "json"])
-            .output()
-        {
+        if let Ok(output) = run_agy_output(&["-p", "/usage", "--output-format", "json"]) {
             if output.status.success() {
                 if let Ok(stdout) = String::from_utf8(output.stdout) {
                     if let Ok(quotas) = parse_agy_usage_output(&stdout) {

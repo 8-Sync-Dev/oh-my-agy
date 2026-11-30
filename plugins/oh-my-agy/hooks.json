@@ -3,28 +3,28 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "./scripts/hook-runner.sh SessionStart",
+        "command": "oh-my-agy hook SessionStart || sh ./scripts/hook-runner.sh SessionStart || echo {}",
         "timeout": 5
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "./scripts/hook-runner.sh PreInvocation",
+        "command": "oh-my-agy hook PreInvocation || sh ./scripts/hook-runner.sh PreInvocation || echo {}",
         "timeout": 5
       }
     ],
     "PostInvocation": [
       {
         "type": "command",
-        "command": "./scripts/hook-runner.sh PostInvocation",
+        "command": "oh-my-agy hook PostInvocation || sh ./scripts/hook-runner.sh PostInvocation || echo {}",
         "timeout": 5
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "./scripts/hook-runner.sh Stop",
+        "command": "oh-my-agy hook Stop || sh ./scripts/hook-runner.sh Stop || echo {\"decision\":\"stop\"}",
         "timeout": 15
       }
     ]

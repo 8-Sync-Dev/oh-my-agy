@@ -190,6 +190,14 @@ impl Mission {
 }
 
 pub fn run_verify_command(cwd: &Path, cmd: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    let output = Command::new("cmd")
+        .args(["/C", cmd])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("failed to run verify command '{}': {}", cmd, e))?;
+
+    #[cfg(not(windows))]
     let output = Command::new("sh")
         .arg("-c")
         .arg(cmd)
@@ -239,10 +247,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("oh-my-agy-mission-{}", unix_nanos_now()));
         fs::create_dir_all(&root).unwrap();
 
+        let fail_cmd = if cfg!(windows) { "exit /b 1" } else { "false" };
+        let ok_cmd = if cfg!(windows) { "exit /b 0" } else { "true" };
+
         let path = Mission::file_path_for_start(&root);
         let mut m = Mission {
             goal: "Ship feature X".into(),
-            verify_cmd: Some("false".into()),
+            verify_cmd: Some(fail_cmd.into()),
             max_loops: 10,
             ..Default::default()
         };
@@ -258,7 +269,7 @@ mod tests {
         assert!(run_verify_command(&root, loaded.verify_cmd.as_deref().unwrap()).is_err());
 
         // Passing verify command succeeds
-        assert!(run_verify_command(&root, "true").is_ok());
+        assert!(run_verify_command(&root, ok_cmd).is_ok());
 
         let _ = fs::remove_dir_all(&root);
     }

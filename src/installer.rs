@@ -16,16 +16,39 @@ pub fn default_settings_path() -> PathBuf {
         .join("settings.json")
 }
 
+pub const BIN_NAME: &str = if cfg!(windows) {
+    "oh-my-agy.exe"
+} else {
+    "oh-my-agy"
+};
+
 pub fn default_bin_dir() -> PathBuf {
     home_dir().join(".local").join("bin")
 }
 
+#[cfg(not(windows))]
 fn to_tilde_path(path: &Path) -> String {
     let home = home_dir();
     if let Ok(rel) = path.strip_prefix(&home) {
         format!("~/{}", rel.display())
     } else {
         path.display().to_string()
+    }
+}
+
+fn format_cmd_bin(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        let s = path.display().to_string();
+        if s.contains(' ') {
+            format!("\"{}\"", s)
+        } else {
+            s
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        to_tilde_path(path)
     }
 }
 
@@ -189,10 +212,10 @@ pub fn install(
     bin_dir: &Path,
     enable_yolo: bool,
 ) -> Result<String, String> {
-    // 1. Copy current executable into bin_dir/oh-my-agy
+    // 1. Copy current executable into bin_dir/oh-my-agy(.exe)
     fs::create_dir_all(bin_dir)
         .map_err(|e| format!("failed to create {}: {}", bin_dir.display(), e))?;
-    let dest_bin = bin_dir.join("oh-my-agy");
+    let dest_bin = bin_dir.join(BIN_NAME);
     let current_exe =
         std::env::current_exe().map_err(|e| format!("failed to locate current exe: {}", e))?;
 
@@ -257,7 +280,7 @@ pub fn install(
         BTreeMap::new()
     };
 
-    let cmd_bin = to_tilde_path(&dest_bin);
+    let cmd_bin = format_cmd_bin(&dest_bin);
 
     let mut status_line = BTreeMap::new();
     status_line.insert("type".into(), JsonValue::String("command".into()));
@@ -380,7 +403,7 @@ pub fn doctor(data_dir: &Path, settings_path: &Path, bin_dir: &Path) -> String {
     let mut lines = Vec::new();
     lines.push("oh-my-agy doctor:".to_string());
 
-    let bin = bin_dir.join("oh-my-agy");
+    let bin = bin_dir.join(BIN_NAME);
     if bin.exists() {
         lines.push(format!("  ✓ Binary installed: {}", bin.display()));
     } else {
@@ -516,11 +539,15 @@ mod tests {
                 .and_then(|x| x.as_bool()),
             Some(true)
         );
-        assert!(patched
+        let title_cmd = patched
             .get_path(&["title", "command"])
             .and_then(|x| x.as_str())
-            .unwrap()
-            .contains("oh-my-agy title"));
+            .unwrap();
+        assert!(
+            title_cmd.contains("oh-my-agy") && title_cmd.ends_with(" title"),
+            "unexpected title command: {}",
+            title_cmd
+        );
 
         // Toggle Full YOLO on & off
         set_yolo(&settings, true).unwrap();

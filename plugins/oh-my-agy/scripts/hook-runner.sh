@@ -1,7 +1,9 @@
 #!/bin/sh
 EVENT="${1:-}"
 
-if [ -x "$HOME/.local/bin/oh-my-agy" ]; then
+if [ -x "$HOME/.local/bin/oh-my-agy.exe" ]; then
+  exec "$HOME/.local/bin/oh-my-agy.exe" hook "$EVENT"
+elif [ -x "$HOME/.local/bin/oh-my-agy" ]; then
   exec "$HOME/.local/bin/oh-my-agy" hook "$EVENT"
 elif command -v oh-my-agy >/dev/null 2>&1; then
   exec oh-my-agy hook "$EVENT"

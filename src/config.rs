@@ -119,9 +119,22 @@ impl Default for OhMyAgyConfig {
 }
 
 pub fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    for key in ["HOME", "USERPROFILE"] {
+        if let Some(val) = std::env::var_os(key) {
+            if !val.is_empty() {
+                return PathBuf::from(val);
+            }
+        }
+    }
+    if let (Some(drive), Some(path)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH"))
+    {
+        if !drive.is_empty() && !path.is_empty() {
+            let mut combined = drive;
+            combined.push(path);
+            return PathBuf::from(combined);
+        }
+    }
+    PathBuf::from(".")
 }
 
 pub fn resolve_data_dir(override_dir: Option<&Path>) -> PathBuf {
