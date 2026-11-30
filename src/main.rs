@@ -95,7 +95,7 @@ COMMANDS:
   install [options]          Install binary & configure ~/.gemini/antigravity-cli/settings.json
                              Options: --harness --yolo --no-sync --settings-path <file> --bin-dir <dir>
   sync [options]             Bridge 8sync/OMP skills, ECC skills, slash commands & tier agents into agy-cli
-                             Options: --lean --quiet --home <dir>
+                             Options: --lean --all --quiet --home <dir>
   uninstall [--settings-path <file>]
                              Remove oh-my-agy statusLine/title entries from settings.json
   doctor [options]           Check installation, settings.json, config, and ledger health (alias: `status`)
@@ -1008,12 +1008,14 @@ fn cmd_install(data_dir: &Path, args: &[String]) -> i32 {
 
 fn cmd_sync(args: &[String]) -> i32 {
     let mut lean = false;
+    let mut all = false;
     let mut quiet = false;
     let mut home = config::home_dir();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--lean" => lean = true,
+            "--all" => all = true,
             "--quiet" | "-q" => quiet = true,
             "--home" => {
                 if let Some(v) = args.get(i + 1) {
@@ -1028,7 +1030,7 @@ fn cmd_sync(args: &[String]) -> i32 {
         }
         i += 1;
     }
-    match bridge::sync_harness(&home, lean) {
+    match bridge::sync_harness_with_mode(&home, lean, all) {
         Ok(rep) => {
             if !quiet {
                 println!("{}", rep.format_summary());
