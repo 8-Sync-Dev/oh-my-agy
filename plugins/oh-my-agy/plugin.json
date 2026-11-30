@@ -1,8 +1,8 @@
 {
   "name": "oh-my-agy",
   "displayName": "oh-my-agy Autonomous Harness & HUD",
-  "version": "1.0.1",
-  "description": "Official autonomous long-horizon harness & real-time Rust HUD for Antigravity CLI (agy): Ralph-loop mission hooks, 5 custom agents, parallel run_workflow pipelines, 5h/weekly quota bars (/usage), USD cost ledger & Full YOLO mode.",
+  "version": "1.1.0",
+  "description": "Official autonomous long-horizon harness, 8sync/ECC skill & slash-command bridge, and real-time Rust HUD for Antigravity CLI (agy): Ralph-loop mission hooks, custom & tier agents, parallel run_workflow pipelines, 5h/weekly quota bars (/usage), USD cost ledger & Full YOLO mode.",
   "author": {
     "name": "8-Sync-Dev",
     "url": "https://github.com/8-Sync-Dev"

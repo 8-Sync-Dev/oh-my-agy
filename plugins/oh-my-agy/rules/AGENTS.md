@@ -10,3 +10,4 @@ This environment uses the **oh-my-agy** official harness and real-time cost/quot
 ## Telemetry, Quota & Harness Controls
 - Activate `cost-hud` for real-time spend, `5h`/`weekly` quota pools (`oh-my-agy usage --markdown`), ledger reports (`oh-my-agy report --markdown`), budgets (`oh-my-agy budget`), and HUD themes (`oh-my-agy theme` / `preview`).
 - Activate `harness-yolo` to toggle Full YOLO + `send-immediately` harness mode (`oh-my-agy harness on|off|status`) or manage active missions (`oh-my-agy mission status|pause|resume|clear`).
+- Activate `harness-sync` (`oh-my-agy sync`) to keep all `8sync`/`ECC` skills, `/eccx-*`/`/ecc-*`/`/hq-*`/`/agy-team` slash commands, and tier subagents (`coder-strong`, `critic`, `scout`, `security-reviewer`) bridged into `agy-cli`.

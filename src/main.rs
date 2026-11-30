@@ -1,3 +1,4 @@
+mod bridge;
 mod config;
 mod hooks;
 mod installer;
@@ -92,7 +93,9 @@ COMMANDS:
                                       --monthly <usd|off> --warn-pct <1-100>
                                       --hard-stop on|off --turn-footer on|off --welcome on|off
   install [options]          Install binary & configure ~/.gemini/antigravity-cli/settings.json
-                             Options: --harness --yolo --settings-path <file> --bin-dir <dir>
+                             Options: --harness --yolo --no-sync --settings-path <file> --bin-dir <dir>
+  sync [options]             Bridge 8sync/OMP skills, ECC skills, slash commands & tier agents into agy-cli
+                             Options: --lean --quiet --home <dir>
   uninstall [--settings-path <file>]
                              Remove oh-my-agy statusLine/title entries from settings.json
   doctor [options]           Check installation, settings.json, config, and ledger health (alias: `status`)
@@ -152,6 +155,7 @@ fn main() {
         "theme" => cmd_theme(&data_dir, rest),
         "budget" => cmd_budget(&data_dir, rest),
         "install" => cmd_install(&data_dir, rest),
+        "sync" | "sync-harness" => cmd_sync(rest),
         "uninstall" => cmd_uninstall(rest),
         "doctor" | "status" => cmd_doctor(&data_dir, rest),
         other => {
@@ -959,10 +963,12 @@ fn cmd_install(data_dir: &Path, args: &[String]) -> i32 {
     let mut settings_path = installer::default_settings_path();
     let mut bin_dir = installer::default_bin_dir();
     let mut enable_yolo = false;
+    let mut run_sync = true;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--yolo" | "--harness" => enable_yolo = true,
+            "--no-sync" => run_sync = false,
             "--settings-path" => {
                 if let Some(v) = args.get(i + 1) {
                     settings_path = PathBuf::from(v);
@@ -985,6 +991,48 @@ fn cmd_install(data_dir: &Path, args: &[String]) -> i32 {
     match installer::install(data_dir, &settings_path, &bin_dir, enable_yolo) {
         Ok(msg) => {
             println!("{}", msg);
+            if run_sync {
+                match bridge::sync_harness(&config::home_dir(), false) {
+                    Ok(rep) => println!("{}", rep.format_summary()),
+                    Err(e) => eprintln!("warning: harness bridge sync failed: {}", e),
+                }
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {}", e);
+            1
+        }
+    }
+}
+
+fn cmd_sync(args: &[String]) -> i32 {
+    let mut lean = false;
+    let mut quiet = false;
+    let mut home = config::home_dir();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--lean" => lean = true,
+            "--quiet" | "-q" => quiet = true,
+            "--home" => {
+                if let Some(v) = args.get(i + 1) {
+                    home = PathBuf::from(v);
+                    i += 1;
+                }
+            }
+            other => {
+                eprintln!("error: unknown sync flag '{}'", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+    match bridge::sync_harness(&home, lean) {
+        Ok(rep) => {
+            if !quiet {
+                println!("{}", rep.format_summary());
+            }
             0
         }
         Err(e) => {

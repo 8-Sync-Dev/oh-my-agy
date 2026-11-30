@@ -241,6 +241,24 @@ pub fn install(
             fs::set_permissions(&tmp_bin, perms)
                 .map_err(|e| format!("failed to chmod {}: {}", tmp_bin.display(), e))?;
         }
+        #[cfg(windows)]
+        {
+            if dest_bin.exists() {
+                let old_bin = bin_dir.join(format!(
+                    ".oh-my-agy.old.{}.{}.exe",
+                    std::process::id(),
+                    unix_nanos_now()
+                ));
+                let _ = fs::rename(&dest_bin, &old_bin);
+            }
+            if let Ok(entries) = fs::read_dir(bin_dir) {
+                for e in entries.flatten() {
+                    if e.file_name().to_string_lossy().starts_with(".oh-my-agy.old.") {
+                        let _ = fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
         fs::rename(&tmp_bin, &dest_bin)
             .map_err(|e| format!("failed to install binary at {}: {}", dest_bin.display(), e))?;
     }
@@ -506,6 +524,8 @@ pub fn doctor(data_dir: &Path, settings_path: &Path, bin_dir: &Path) -> String {
             settings_path.display()
         ));
     }
+
+    lines.push(crate::bridge::inspect_bridge(&home_dir()));
 
     lines.join("\n")
 }
