@@ -252,19 +252,34 @@ pub fn parse_agy_usage_output(raw: &str) -> Result<Vec<QuotaBucket>, String> {
     Ok(out)
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct HookPayload {
     pub conversation_id: String,
     pub cwd: String,
     pub transcript_path: String,
     pub model_name: String,
     pub hook_event_name: String,
-    #[allow(dead_code)]
     pub invocation_num: u64,
-    #[allow(dead_code)]
     pub termination_reason: String,
+    pub fully_idle: bool,
     #[allow(dead_code)]
     pub continuation_active: bool,
+}
+
+impl Default for HookPayload {
+    fn default() -> Self {
+        Self {
+            conversation_id: String::new(),
+            cwd: String::new(),
+            transcript_path: String::new(),
+            model_name: String::new(),
+            hook_event_name: String::new(),
+            invocation_num: 0,
+            termination_reason: String::new(),
+            fully_idle: true,
+            continuation_active: false,
+        }
+    }
 }
 
 impl HookPayload {
@@ -303,7 +318,15 @@ impl HookPayload {
                 .unwrap_or("")
                 .to_string(),
             invocation_num: v.get_u64("invocationNum").unwrap_or(0),
-            termination_reason: v.get_str("terminationReason").unwrap_or("").to_string(),
+            termination_reason: v
+                .get_str("terminationReason")
+                .or_else(|| v.get_str("termination_reason"))
+                .unwrap_or("")
+                .to_string(),
+            fully_idle: v
+                .get_bool("fullyIdle")
+                .or_else(|| v.get_bool("fully_idle"))
+                .unwrap_or(true),
             continuation_active: v
                 .get_bool("continuationActive")
                 .or_else(|| v.get_bool("continuation_active"))

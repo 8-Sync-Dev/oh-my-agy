@@ -1,4 +1,7 @@
+use std::path::Path;
+
 use crate::ledger::Ledger;
+use crate::mission::Mission;
 use crate::payload::StatusPayload;
 use crate::statusline::format_usd;
 
@@ -27,20 +30,30 @@ pub fn render_title(p: &StatusPayload, ledger: &Ledger) -> String {
     };
 
     let sess = format_usd(p.total_usd);
+    let m_prefix = if !p.cwd.is_empty() {
+        Mission::find_for_cwd(Path::new(&p.cwd))
+            .filter(|(_, m)| m.is_active())
+            .map(|(_, m)| format!("🎯 {}/{} · ", m.loops_used, m.max_loops))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
     match p.agent_state.as_str() {
         "working" | "thinking" | "tool_use" | "tool" | "reviewing" => {
             if p.used_percentage > 0.0 {
                 format!(
-                    "⚡ [{} · Ctx {:.0}%] {} — {}",
-                    sess, p.used_percentage, project, title_part
+                    "⚡ [{}{} · Ctx {:.0}%] {} — {}",
+                    m_prefix, sess, p.used_percentage, project, title_part
                 )
             } else {
-                format!("⚡ [{}] {} — {}", sess, project, title_part)
+                format!("⚡ [{}{}] {} — {}", m_prefix, sess, project, title_part)
             }
         }
-        "error" => format!("❌ [{}] {} — {}", sess, project, title_part),
+        "error" => format!("❌ [{}{}] {} — {}", m_prefix, sess, project, title_part),
         _ => format!(
-            "🟢 [{} · Today {}] {} — {}",
+            "🟢 [{}{} · Today {}] {} — {}",
+            m_prefix,
             sess,
             format_usd(today_usd),
             project,

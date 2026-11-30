@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::config::{OhMyAgyConfig, Theme};
 use crate::ledger::Ledger;
+use crate::mission::Mission;
 use crate::payload::{read_git_branch, QuotaBucket, StatusPayload};
 use crate::time_util::{format_countdown, unix_secs_now};
 
@@ -190,8 +191,15 @@ pub fn render_statusline(p: &StatusPayload, ledger: &Ledger, cfg: &OhMyAgyConfig
     } else {
         None
     };
+    let mission_badge = if !p.cwd.is_empty() {
+        Mission::find_for_cwd(Path::new(&p.cwd))
+            .filter(|(_, m)| m.is_active())
+            .map(|(_, m)| format!("M:{}/{}", m.loops_used, m.max_loops))
+    } else {
+        None
+    };
 
-    match cfg.theme {
+    let base = match cfg.theme {
         Theme::Minimal => render_minimal(p, today_usd, &active_quotas, now_secs, cfg, git_branch.as_deref()),
         Theme::Compact => render_compact(
             p,
@@ -224,6 +232,18 @@ pub fn render_statusline(p: &StatusPayload, ledger: &Ledger, cfg: &OhMyAgyConfig
             plain,
             width,
         ),
+    };
+
+    if let Some(mb) = mission_badge {
+        if plain {
+            format!("mission {} | {}", mb, base)
+        } else if cfg.theme == Theme::Powerline {
+            format!("\x1b[48;5;93m\x1b[38;5;255m 🎯 {} \x1b[0m {}", mb, base)
+        } else {
+            format!("🎯 {} {} {}", paint(&mb, MAGENTA, plain), paint("│", GRAY, plain), base)
+        }
+    } else {
+        base
     }
 }
 

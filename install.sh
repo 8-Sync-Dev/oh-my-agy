@@ -11,8 +11,8 @@ BIN="$REPO_DIR/target/release/oh-my-agy"
 
 INSTALL_ARGS=()
 for arg in "$@"; do
-  if [ "$arg" = "--yolo" ]; then
-    INSTALL_ARGS+=(--yolo)
+  if [ "$arg" = "--yolo" ] || [ "$arg" = "--harness" ]; then
+    INSTALL_ARGS+=(--harness)
   fi
 done
 

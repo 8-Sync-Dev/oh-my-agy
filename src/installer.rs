@@ -47,11 +47,13 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
 #[derive(Debug, Clone)]
 pub struct YoloStatus {
     pub enabled: bool,
+    pub harness_ready: bool,
     pub agent_mode: String,
     pub tool_permission: String,
     pub allow_non_workspace: bool,
     pub artifact_review: String,
     pub sandbox: bool,
+    pub queued_messages: String,
 }
 
 fn read_settings_object(settings_path: &Path) -> Result<(BTreeMap<String, JsonValue>, Option<String>), String> {
@@ -76,7 +78,7 @@ fn read_settings_object(settings_path: &Path) -> Result<(BTreeMap<String, JsonVa
     }
 }
 
-fn apply_yolo_fields(root_map: &mut BTreeMap<String, JsonValue>, enable: bool) {
+fn apply_yolo_fields(root_map: &mut BTreeMap<String, JsonValue>, enable: bool, include_harness: bool) {
     if enable {
         root_map.insert("agentMode".into(), JsonValue::String("auto".into()));
         root_map.insert(
@@ -89,6 +91,12 @@ fn apply_yolo_fields(root_map: &mut BTreeMap<String, JsonValue>, enable: bool) {
             JsonValue::String("always-proceed".into()),
         );
         root_map.insert("enableTerminalSandbox".into(), JsonValue::Bool(false));
+        if include_harness {
+            root_map.insert(
+                "queuedMessages".into(),
+                JsonValue::String("send-immediately".into()),
+            );
+        }
     } else {
         root_map.insert(
             "toolPermission".into(),
@@ -99,6 +107,9 @@ fn apply_yolo_fields(root_map: &mut BTreeMap<String, JsonValue>, enable: bool) {
             "artifactReviewPolicy".into(),
             JsonValue::String("asks-for-review".into()),
         );
+        if include_harness {
+            root_map.insert("queuedMessages".into(), JsonValue::String("queue".into()));
+        }
     }
 }
 
@@ -116,38 +127,57 @@ pub fn inspect_yolo(settings_path: &Path) -> Result<YoloStatus, String> {
         .unwrap_or("asks-for-review")
         .to_string();
     let sandbox = v.get_bool("enableTerminalSandbox").unwrap_or(false);
+    let queued_messages = v.get_str("queuedMessages").unwrap_or("queue").to_string();
     let enabled = tool_permission == "always-proceed"
         && allow_non_workspace
         && artifact_review == "always-proceed"
         && !sandbox;
+    let harness_ready = enabled && queued_messages == "send-immediately";
     Ok(YoloStatus {
         enabled,
+        harness_ready,
         agent_mode,
         tool_permission,
         allow_non_workspace,
         artifact_review,
         sandbox,
+        queued_messages,
     })
 }
 
 pub fn set_yolo(settings_path: &Path, enable: bool) -> Result<String, String> {
+    set_harness_mode(settings_path, enable, false)
+}
+
+pub fn set_harness(settings_path: &Path, enable: bool) -> Result<String, String> {
+    set_harness_mode(settings_path, enable, true)
+}
+
+fn set_harness_mode(settings_path: &Path, enable: bool, include_harness: bool) -> Result<String, String> {
     let (mut root_map, orig_raw) = read_settings_object(settings_path)?;
     if let Some(raw) = orig_raw {
         let bak = settings_path.with_extension("json.oh-my-agy.bak");
         fs::write(&bak, &raw)
             .map_err(|e| format!("failed to write backup {}: {}", bak.display(), e))?;
     }
-    apply_yolo_fields(&mut root_map, enable);
+    apply_yolo_fields(&mut root_map, enable, include_harness);
     let formatted = format!("{}\n", to_json_pretty(&JsonValue::Object(root_map)));
     write_atomic(settings_path, &formatted)?;
     if enable {
-        Ok(format!(
-            "⚡ Full YOLO mode ENABLED in {} (agentMode=auto, toolPermission=always-proceed, allowNonWorkspaceAccess=true, artifactReviewPolicy=always-proceed, enableTerminalSandbox=false)",
-            settings_path.display()
-        ))
+        if include_harness {
+            Ok(format!(
+                "🚀 Full Autonomous Long-Horizon Harness ENABLED in {} (agentMode=auto, toolPermission=always-proceed, allowNonWorkspaceAccess=true, artifactReviewPolicy=always-proceed, enableTerminalSandbox=false, queuedMessages=send-immediately)",
+                settings_path.display()
+            ))
+        } else {
+            Ok(format!(
+                "⚡ Full YOLO mode ENABLED in {} (agentMode=auto, toolPermission=always-proceed, allowNonWorkspaceAccess=true, artifactReviewPolicy=always-proceed, enableTerminalSandbox=false)",
+                settings_path.display()
+            ))
+        }
     } else {
         Ok(format!(
-            "🛡️  Full YOLO mode DISABLED in {} (restored request-review, allowNonWorkspaceAccess=false, asks-for-review)",
+            "🛡️  Full YOLO / Harness mode DISABLED in {} (restored request-review, allowNonWorkspaceAccess=false, asks-for-review)",
             settings_path.display()
         ))
     }
@@ -253,14 +283,14 @@ pub fn install(
     root_map.insert("title".into(), JsonValue::Object(title_obj));
 
     if enable_yolo {
-        apply_yolo_fields(&mut root_map, true);
+        apply_yolo_fields(&mut root_map, true, true);
     }
 
     let formatted = format!("{}\n", to_json_pretty(&JsonValue::Object(root_map)));
     write_atomic(settings_path, &formatted)?;
 
     let yolo_note = if enable_yolo {
-        "\n⚡ Full YOLO mode:   ENABLED (always-proceed + non-workspace access + auto)"
+        "\n🚀 Full Harness & YOLO: ENABLED (always-proceed + non-workspace + auto + send-immediately)"
     } else {
         ""
     };
@@ -421,15 +451,20 @@ pub fn doctor(data_dir: &Path, settings_path: &Path, bin_dir: &Path) -> String {
                     if title_ok { "✓" } else { "✗" }
                 ));
                 if let Ok(ys) = inspect_yolo(settings_path) {
-                    if ys.enabled {
+                    if ys.harness_ready {
                         lines.push(format!(
-                            "  ✓ Full YOLO Mode: ON (agentMode={}, toolPermission={}, allowNonWorkspaceAccess={}, artifactReviewPolicy={})",
-                            ys.agent_mode, ys.tool_permission, ys.allow_non_workspace, ys.artifact_review
+                            "  ✓ Full Autonomous Harness: ON (agentMode={}, toolPermission={}, allowNonWorkspaceAccess={}, artifactReviewPolicy={}, queuedMessages={})",
+                            ys.agent_mode, ys.tool_permission, ys.allow_non_workspace, ys.artifact_review, ys.queued_messages
+                        ));
+                    } else if ys.enabled {
+                        lines.push(format!(
+                            "  ✓ Full YOLO Mode: ON (queuedMessages={} — run `oh-my-agy harness on` for send-immediately steering)",
+                            ys.queued_messages
                         ));
                     } else {
                         lines.push(format!(
-                            "  • Full YOLO Mode: OFF (toolPermission={}, allowNonWorkspaceAccess={}, artifactReviewPolicy={} — run `oh-my-agy yolo on`)",
-                            ys.tool_permission, ys.allow_non_workspace, ys.artifact_review
+                            "  • Full Harness / YOLO: OFF (toolPermission={}, allowNonWorkspaceAccess={} — run `oh-my-agy harness on`)",
+                            ys.tool_permission, ys.allow_non_workspace
                         ));
                     }
                 }

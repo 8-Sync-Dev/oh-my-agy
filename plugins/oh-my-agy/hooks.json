@@ -25,7 +25,7 @@
       {
         "type": "command",
         "command": "./scripts/hook-runner.sh Stop",
-        "timeout": 5
+        "timeout": 15
       }
     ]
   }

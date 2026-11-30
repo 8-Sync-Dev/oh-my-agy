@@ -1,6 +1,6 @@
 [package]
 name = "oh-my-agy"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 description = "Ultra-fast real-time usage & cost HUD, dynamic terminal title, budget hooks, and analytics suite for Antigravity CLI (agy)"
 

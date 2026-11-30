@@ -4,8 +4,18 @@ use std::path::Path;
 use crate::config::OhMyAgyConfig;
 use crate::json::{to_json_compact, JsonValue};
 use crate::ledger::Ledger;
+use crate::mission::Mission;
 use crate::payload::{HookPayload, TranscriptStats};
 use crate::statusline::{format_tokens, format_usd};
+use crate::time_util::unix_secs_now;
+
+fn system_context_step(msg: &str) -> JsonValue {
+    let mut inner = BTreeMap::new();
+    inner.insert("systemMessage".into(), JsonValue::String(msg.to_string()));
+    let mut step = BTreeMap::new();
+    step.insert("systemMessage".into(), JsonValue::Object(inner));
+    JsonValue::Object(step)
+}
 
 fn user_markdown_step(md: &str) -> JsonValue {
     let mut metadata = BTreeMap::new();
@@ -114,8 +124,32 @@ pub fn handle_hook(
             JsonValue::Object(m)
         }
         "Stop" => {
-            // `Stop` requires `"decision"` (any string != "continue" allows stopping)
+            let check = evaluate_budgets(session_usd, &ledger, cfg);
+            let hard_stopped = cfg.budgets.hard_stop && check.stage >= 2;
+            let normal_stop = payload.termination_reason.is_empty()
+                || payload.termination_reason == "NO_TOOL_CALL";
+
             let mut m = BTreeMap::new();
+            if normal_stop && payload.fully_idle && !hard_stopped && !payload.cwd.is_empty() {
+                if let Some((mpath, mut mission)) = Mission::find_for_cwd(Path::new(&payload.cwd)) {
+                    if mission.is_active() {
+                        if mission.loops_used < mission.max_loops {
+                            mission.loops_used += 1;
+                            mission.updated_ts = unix_secs_now();
+                            let _ = mission.save_to(&mpath);
+                            let reason = mission.render_anchor();
+                            m.insert("decision".into(), JsonValue::String("continue".into()));
+                            m.insert("reason".into(), JsonValue::String(reason));
+                            return to_json_compact(&JsonValue::Object(m));
+                        } else {
+                            mission.status = "paused".to_string();
+                            mission.updated_ts = unix_secs_now();
+                            let _ = mission.save_to(&mpath);
+                        }
+                    }
+                }
+            }
+            // `Stop` requires `"decision"` (any string != "continue" allows stopping)
             m.insert("decision".into(), JsonValue::String("stop".into()));
             JsonValue::Object(m)
         }
@@ -169,6 +203,20 @@ pub fn handle_hook(
                     JsonValue::String("terminate".into()),
                 );
                 JsonValue::Object(m)
+            } else if !payload.cwd.is_empty()
+                && (payload.invocation_num <= 1 || payload.invocation_num % 6 == 0)
+            {
+                if let Some((_, mission)) = Mission::find_for_cwd(Path::new(&payload.cwd)) {
+                    if mission.is_active() {
+                        let mut m = BTreeMap::new();
+                        m.insert(
+                            "injectSteps".into(),
+                            JsonValue::Array(vec![system_context_step(&mission.render_anchor())]),
+                        );
+                        return to_json_compact(&JsonValue::Object(m));
+                    }
+                }
+                JsonValue::Object(BTreeMap::new())
             } else {
                 JsonValue::Object(BTreeMap::new())
             }
@@ -290,10 +338,59 @@ mod tests {
         let out2 = handle_hook(Some("PostInvocation"), &hook_payload, &tmp, &cfg);
         assert_eq!(out2, "{}");
 
-        // Stop hook must return required decision != continue
+        // Stop hook must return required decision != continue when no mission is active
         let stop_out = handle_hook(Some("Stop"), &hook_payload, &tmp, &cfg);
         let vstop = parse_json(&stop_out).unwrap();
         assert_eq!(vstop.get_str("decision"), Some("stop"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn stop_hook_continues_active_mission_and_respects_cancel_and_max_loops() {
+        let tmp = std::env::temp_dir().join(format!("oh-my-agy-ralph-{}", unix_nanos_now()));
+        let ws = tmp.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let mpath = Mission::file_path_for_start(&ws);
+        let m = Mission {
+            goal: "Complete full migration".into(),
+            verify_cmd: Some("cargo test".into()),
+            max_loops: 2,
+            ..Default::default()
+        };
+        m.save_to(&mpath).unwrap();
+
+        let cfg = OhMyAgyConfig::default();
+        let mut p = HookPayload {
+            conversation_id: "conv-m".into(),
+            cwd: ws.display().to_string(),
+            hook_event_name: "Stop".into(),
+            termination_reason: "NO_TOOL_CALL".into(),
+            fully_idle: true,
+            ..Default::default()
+        };
+
+        // Loop 1 -> continue
+        let r1 = parse_json(&handle_hook(Some("Stop"), &p, &tmp, &cfg)).unwrap();
+        assert_eq!(r1.get_str("decision"), Some("continue"));
+        assert!(r1.get_str("reason").unwrap().contains("Loop 1/2"));
+
+        // USER_CANCELED must always stop immediately
+        p.termination_reason = "USER_CANCELED".into();
+        let rc = parse_json(&handle_hook(Some("Stop"), &p, &tmp, &cfg)).unwrap();
+        assert_eq!(rc.get_str("decision"), Some("stop"));
+
+        // Loop 2 -> continue
+        p.termination_reason = "NO_TOOL_CALL".into();
+        let r2 = parse_json(&handle_hook(Some("Stop"), &p, &tmp, &cfg)).unwrap();
+        assert_eq!(r2.get_str("decision"), Some("continue"));
+
+        // Loop 3 exceeds max_loops=2 -> stops and pauses mission
+        let r3 = parse_json(&handle_hook(Some("Stop"), &p, &tmp, &cfg)).unwrap();
+        assert_eq!(r3.get_str("decision"), Some("stop"));
+        let (_, final_m) = Mission::find_for_cwd(&ws).unwrap();
+        assert_eq!(final_m.status, "paused");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

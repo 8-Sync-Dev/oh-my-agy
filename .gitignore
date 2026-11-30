@@ -2,3 +2,5 @@
 *.bak
 *.tmp.*
 .DS_Store
+.oh-my-agy-mission.json
+.agents/oh-my-agy-mission.json

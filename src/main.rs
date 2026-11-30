@@ -3,6 +3,7 @@ mod hooks;
 mod installer;
 mod json;
 mod ledger;
+mod mission;
 mod payload;
 mod report;
 mod statusline;
@@ -14,13 +15,15 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use config::{resolve_data_dir, OhMyAgyConfig, Theme};
-use json::{parse_json, JsonValue};
+use json::{parse_json, to_json_pretty, JsonValue};
 use ledger::Ledger;
+use mission::{run_verify_command, Mission};
 use payload::{parse_agy_usage_output, HookPayload, StatusPayload, TranscriptStats};
 use report::{
     render_report, render_transcript_report, render_usage_quotas, ReportFormat, ReportPeriod,
 };
 use statusline::{format_usd, render_preview, render_statusline};
+use time_util::unix_secs_now;
 use title::render_title;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -66,12 +69,18 @@ USAGE:
   oh-my-agy [--data-dir <dir>] <COMMAND> [OPTIONS]
 
 COMMANDS:
-  statusline                 Read agy statusLine JSON on stdin and render ANSI HUD (with 5h + weekly quota)
-  title                      Read agy title JSON on stdin and render window title
+  statusline                 Read agy statusLine JSON on stdin and render ANSI HUD (5h + weekly quota + mission)
+  title                      Read agy title JSON on stdin and render dynamic window title
   hook [event]               Handle agy lifecycle hooks (SessionStart|PreInvocation|PostInvocation|Stop)
+  mission <subcommand>       Manage autonomous long-horizon Ralph-loop missions (alias: `goal`)
+                             Subcommands: start "<goal>" [--verify "<cmd>"] [--max-loops N]
+                                          checkpoint "<note>" | done ["<summary>"] | status | pause | resume | clear
+  run "<goal>" [options]     Start a long-horizon mission & launch agy in Full YOLO autonomous mode
+                             Options: --verify "<cmd>" --max-loops N --effort high --headless
+  harness [on|off|status]    Enable/disable Full Autonomous Harness (Full YOLO + send-immediately steering)
+  yolo [on|off|status]       Enable/disable Full YOLO mode in agy settings.json
   usage [options]            Show live 5-Hour & Weekly quota pools matching `/usage` (alias: `quota`)
                              Options: --cached, --markdown, --json
-  yolo [on|off|status]       Enable/disable Full YOLO mode in agy settings.json (always-proceed + non-workspace)
   report [options]           Show usage & cost analytics dashboard
                              Options: --period today|week|month|all, --markdown, --json
   transcript <file>          Analyze a transcript.jsonl file directly (--markdown|--json)
@@ -83,7 +92,7 @@ COMMANDS:
                                       --monthly <usd|off> --warn-pct <1-100>
                                       --hard-stop on|off --turn-footer on|off --welcome on|off
   install [options]          Install binary & configure ~/.gemini/antigravity-cli/settings.json
-                             Options: --yolo --settings-path <file> --bin-dir <dir>
+                             Options: --harness --yolo --settings-path <file> --bin-dir <dir>
   uninstall [--settings-path <file>]
                              Remove oh-my-agy statusLine/title entries from settings.json
   doctor [options]           Check installation, settings.json, config, and ledger health
@@ -129,6 +138,9 @@ fn main() {
         "statusline" => cmd_statusline(&data_dir),
         "title" => cmd_title(&data_dir),
         "hook" => cmd_hook(&data_dir, rest),
+        "mission" | "goal" => cmd_mission(rest),
+        "run" => cmd_run(rest),
+        "harness" => cmd_harness(rest),
         "usage" | "quota" => cmd_usage(&data_dir, rest),
         "yolo" => cmd_yolo(rest),
         "report" => cmd_report(&data_dir, rest),
@@ -408,6 +420,406 @@ fn cmd_budget(data_dir: &Path, args: &[String]) -> i32 {
     0
 }
 
+fn cmd_mission(args: &[String]) -> i32 {
+    let mut cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut clean_args: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--cwd" {
+            if let Some(v) = args.get(i + 1) {
+                cwd = PathBuf::from(v);
+                i += 2;
+                continue;
+            }
+        }
+        clean_args.push(args[i].clone());
+        i += 1;
+    }
+
+    let sub = clean_args.first().map(|s| s.as_str()).unwrap_or("status");
+    let rest = if clean_args.len() > 1 {
+        &clean_args[1..]
+    } else {
+        &[]
+    };
+
+    match sub {
+        "start" => {
+            let mut goal_parts = Vec::new();
+            let mut verify_cmd: Option<String> = None;
+            let mut max_loops: u64 = 25;
+            let mut j = 0;
+            while j < rest.len() {
+                match rest[j].as_str() {
+                    "--verify" => {
+                        if let Some(v) = rest.get(j + 1) {
+                            verify_cmd = Some(v.clone());
+                            j += 2;
+                            continue;
+                        }
+                    }
+                    "--max-loops" => {
+                        if let Some(v) = rest.get(j + 1).and_then(|x| x.parse::<u64>().ok()) {
+                            max_loops = v.max(1);
+                            j += 2;
+                            continue;
+                        }
+                    }
+                    s => goal_parts.push(s.to_string()),
+                }
+                j += 1;
+            }
+            let goal = goal_parts.join(" ").trim().to_string();
+            if goal.is_empty() {
+                eprintln!("error: usage: oh-my-agy mission start \"<goal>\" [--verify \"<cmd>\"] [--max-loops 25]");
+                return 2;
+            }
+            let path = Mission::file_path_for_start(&cwd);
+            let m = Mission {
+                goal: goal.clone(),
+                verify_cmd: verify_cmd.clone(),
+                status: "active".into(),
+                max_loops,
+                loops_used: 0,
+                checkpoints: Vec::new(),
+                summary: String::new(),
+                created_ts: unix_secs_now(),
+                updated_ts: unix_secs_now(),
+            };
+            if let Err(e) = m.save_to(&path) {
+                eprintln!("error: {}", e);
+                return 1;
+            }
+            println!("🎯 Long-horizon mission STARTED at {}", path.display());
+            println!("  Goal       : {}", goal);
+            println!(
+                "  Verify Gate: {}",
+                verify_cmd.as_deref().unwrap_or("(none)")
+            );
+            println!("  Max Loops  : {}", max_loops);
+            0
+        }
+        "checkpoint" | "cp" => {
+            let note = rest.join(" ").trim().to_string();
+            if note.is_empty() {
+                eprintln!("error: usage: oh-my-agy mission checkpoint \"<milestone>\"");
+                return 2;
+            }
+            let Some((path, mut m)) = Mission::find_for_cwd(&cwd) else {
+                eprintln!("error: no mission found in {}", cwd.display());
+                return 1;
+            };
+            m.add_checkpoint(&note);
+            if let Err(e) = m.save_to(&path) {
+                eprintln!("error: {}", e);
+                return 1;
+            }
+            println!(
+                "✓ Checkpoint #{} recorded (Loop {}/{}): {}",
+                m.checkpoints.len(),
+                m.loops_used,
+                m.max_loops,
+                note
+            );
+            0
+        }
+        "done" | "complete" => {
+            let summary = rest.join(" ").trim().to_string();
+            let Some((path, mut m)) = Mission::find_for_cwd(&cwd) else {
+                eprintln!("error: no mission found in {}", cwd.display());
+                return 1;
+            };
+            if let Some(cmd) = &m.verify_cmd {
+                let verify_dir = path
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .unwrap_or(&cwd);
+                match run_verify_command(verify_dir, cmd) {
+                    Ok(_) => {
+                        println!("✓ Verification gate passed: `{}`", cmd);
+                    }
+                    Err(err_msg) => {
+                        eprintln!("✗ {}", err_msg);
+                        eprintln!("Mission remains ACTIVE. Fix failures and re-run `oh-my-agy mission done`.");
+                        return 1;
+                    }
+                }
+            }
+            m.status = "completed".to_string();
+            if !summary.is_empty() {
+                m.summary = summary;
+            }
+            m.updated_ts = unix_secs_now();
+            if let Err(e) = m.save_to(&path) {
+                eprintln!("error: {}", e);
+                return 1;
+            }
+            println!(
+                "🏁 Mission COMPLETED after {}/{} autonomous loops: {}",
+                m.loops_used, m.max_loops, m.goal
+            );
+            0
+        }
+        "pause" => {
+            let Some((path, mut m)) = Mission::find_for_cwd(&cwd) else {
+                println!("No active mission in {}.", cwd.display());
+                return 0;
+            };
+            m.status = "paused".to_string();
+            m.updated_ts = unix_secs_now();
+            let _ = m.save_to(&path);
+            println!("⏸️  Mission paused ({})", path.display());
+            0
+        }
+        "resume" => {
+            let Some((path, mut m)) = Mission::find_for_cwd(&cwd) else {
+                eprintln!("error: no mission found in {}", cwd.display());
+                return 1;
+            };
+            m.status = "active".to_string();
+            if m.loops_used >= m.max_loops {
+                m.max_loops = m.loops_used + 15;
+            }
+            m.updated_ts = unix_secs_now();
+            let _ = m.save_to(&path);
+            println!(
+                "▶️  Mission resumed (Loop {}/{})",
+                m.loops_used, m.max_loops
+            );
+            0
+        }
+        "clear" | "delete" | "reset" => {
+            if let Some((path, _)) = Mission::find_for_cwd(&cwd) {
+                let _ = std::fs::remove_file(&path);
+                println!("✓ Cleared mission file {}", path.display());
+            } else {
+                println!("No mission file to clear in {}.", cwd.display());
+            }
+            0
+        }
+        "status" => {
+            let as_json = rest.iter().any(|a| a == "--json");
+            let as_md = rest.iter().any(|a| a == "--markdown" || a == "--md");
+            let Some((path, m)) = Mission::find_for_cwd(&cwd) else {
+                if as_json {
+                    println!("null");
+                } else {
+                    println!("No mission active in {}. Start one with `oh-my-agy mission start \"<goal>\" --verify \"<cmd>\"`.", cwd.display());
+                }
+                return 0;
+            };
+            if as_json {
+                println!("{}", to_json_pretty(&m.to_json()));
+            } else if as_md {
+                println!("### 🎯 Active Mission (`{}`)\n", m.status);
+                println!("- **Goal**: {}", m.goal);
+                println!("- **Loops**: `{}/{}`", m.loops_used, m.max_loops);
+                if let Some(cmd) = &m.verify_cmd {
+                    println!("- **Verification Gate**: `{}`", cmd);
+                }
+                if !m.checkpoints.is_empty() {
+                    println!("- **Checkpoints**:");
+                    for cp in &m.checkpoints {
+                        println!("  - {}", cp);
+                    }
+                }
+            } else {
+                println!("🎯 Mission ({}) — {}", m.status.to_uppercase(), path.display());
+                println!("  Goal       : {}", m.goal);
+                println!("  Loops      : {}/{}", m.loops_used, m.max_loops);
+                println!(
+                    "  Verify Gate: {}",
+                    m.verify_cmd.as_deref().unwrap_or("(none)")
+                );
+                if !m.checkpoints.is_empty() {
+                    println!("  Checkpoints:");
+                    for (idx, cp) in m.checkpoints.iter().enumerate() {
+                        println!("    {}. {}", idx + 1, cp);
+                    }
+                }
+            }
+            0
+        }
+        other => {
+            eprintln!(
+                "error: unknown mission subcommand '{}' (expected start|checkpoint|done|status|pause|resume|clear)",
+                other
+            );
+            2
+        }
+    }
+}
+
+fn cmd_harness(args: &[String]) -> i32 {
+    let mut settings_path = installer::default_settings_path();
+    let mut action: Option<&str> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--settings-path" => {
+                if let Some(v) = args.get(i + 1) {
+                    settings_path = PathBuf::from(v);
+                    i += 1;
+                }
+            }
+            s if action.is_none() => action = Some(s),
+            other => {
+                eprintln!("error: unknown harness argument '{}'", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    match action.unwrap_or("status") {
+        "on" | "enable" | "true" | "1" => match installer::set_harness(&settings_path, true) {
+            Ok(msg) => {
+                println!("{}", msg);
+                0
+            }
+            Err(e) => {
+                eprintln!("error: {}", e);
+                1
+            }
+        },
+        "off" | "disable" | "false" | "0" => match installer::set_harness(&settings_path, false) {
+            Ok(msg) => {
+                println!("{}", msg);
+                0
+            }
+            Err(e) => {
+                eprintln!("error: {}", e);
+                1
+            }
+        },
+        "status" => match installer::inspect_yolo(&settings_path) {
+            Ok(ys) => {
+                println!(
+                    "Full Autonomous Harness: {}",
+                    if ys.harness_ready {
+                        "ON 🚀"
+                    } else if ys.enabled {
+                        "YOLO ONLY ⚡ (run `oh-my-agy harness on` to enable send-immediately)"
+                    } else {
+                        "OFF 🛡️"
+                    }
+                );
+                println!("  agentMode               : {}", ys.agent_mode);
+                println!("  toolPermission          : {}", ys.tool_permission);
+                println!("  allowNonWorkspaceAccess : {}", ys.allow_non_workspace);
+                println!("  artifactReviewPolicy    : {}", ys.artifact_review);
+                println!("  enableTerminalSandbox   : {}", ys.sandbox);
+                println!("  queuedMessages          : {}", ys.queued_messages);
+                0
+            }
+            Err(e) => {
+                eprintln!("error: {}", e);
+                1
+            }
+        },
+        other => {
+            eprintln!("error: unknown harness action '{}' (expected on|off|status)", other);
+            2
+        }
+    }
+}
+
+fn cmd_run(args: &[String]) -> i32 {
+    let mut cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut verify_cmd: Option<String> = None;
+    let mut max_loops: u64 = 25;
+    let mut effort: Option<String> = None;
+    let mut headless = false;
+    let mut goal_parts = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cwd" => {
+                if let Some(v) = args.get(i + 1) {
+                    cwd = PathBuf::from(v);
+                    i += 2;
+                    continue;
+                }
+            }
+            "--verify" => {
+                if let Some(v) = args.get(i + 1) {
+                    verify_cmd = Some(v.clone());
+                    i += 2;
+                    continue;
+                }
+            }
+            "--max-loops" => {
+                if let Some(v) = args.get(i + 1).and_then(|x| x.parse::<u64>().ok()) {
+                    max_loops = v.max(1);
+                    i += 2;
+                    continue;
+                }
+            }
+            "--effort" => {
+                if let Some(v) = args.get(i + 1) {
+                    effort = Some(v.clone());
+                    i += 2;
+                    continue;
+                }
+            }
+            "--headless" | "-p" => headless = true,
+            s => goal_parts.push(s.to_string()),
+        }
+        i += 1;
+    }
+
+    let goal = goal_parts.join(" ").trim().to_string();
+    if goal.is_empty() {
+        eprintln!("error: usage: oh-my-agy run \"<goal>\" [--verify \"<cmd>\"] [--max-loops 25] [--effort high] [--headless]");
+        return 2;
+    }
+
+    let mpath = Mission::file_path_for_start(&cwd);
+    let m = Mission {
+        goal: goal.clone(),
+        verify_cmd: verify_cmd.clone(),
+        status: "active".into(),
+        max_loops,
+        loops_used: 0,
+        checkpoints: Vec::new(),
+        summary: String::new(),
+        created_ts: unix_secs_now(),
+        updated_ts: unix_secs_now(),
+    };
+    if let Err(e) = m.save_to(&mpath) {
+        eprintln!("error: {}", e);
+        return 1;
+    }
+
+    let mut cmd = process::Command::new("agy");
+    cmd.current_dir(&cwd);
+    cmd.arg("--dangerously-skip-permissions");
+    cmd.args(["--mode", "auto"]);
+    if let Some(eff) = &effort {
+        cmd.args(["--effort", eff]);
+    }
+    let prompt = format!(
+        "/long-horizon Execute this autonomous long-horizon mission end-to-end without stopping until verified:\n\nGoal: {}\nVerification Gate: {}\nMax Loops: {}",
+        goal,
+        verify_cmd.as_deref().unwrap_or("(all tests & build checks)"),
+        max_loops
+    );
+    if headless {
+        cmd.args(["-p", &prompt]);
+    } else {
+        cmd.args(["-i", &prompt]);
+    }
+
+    match cmd.status() {
+        Ok(st) => st.code().unwrap_or(0),
+        Err(e) => {
+            eprintln!("error: failed to launch `agy`: {}", e);
+            1
+        }
+    }
+}
+
 fn cmd_usage(data_dir: &Path, args: &[String]) -> i32 {
     let mut cached_only = false;
     let mut format = ReportFormat::Terminal;
@@ -522,7 +934,7 @@ fn cmd_install(data_dir: &Path, args: &[String]) -> i32 {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--yolo" => enable_yolo = true,
+            "--yolo" | "--harness" => enable_yolo = true,
             "--settings-path" => {
                 if let Some(v) = args.get(i + 1) {
                     settings_path = PathBuf::from(v);

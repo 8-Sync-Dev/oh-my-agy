@@ -1,12 +1,18 @@
 {
   "name": "oh-my-agy",
-  "version": "0.2.0",
-  "description": "Real-time token & USD cost HUD, 5h/weekly quota bars (/usage), dynamic terminal title, budget hooks & YOLO mode for Antigravity CLI (agy)",
+  "displayName": "oh-my-agy Autonomous Harness & HUD",
+  "version": "1.0.0",
+  "description": "Official autonomous long-horizon harness & real-time Rust HUD for Antigravity CLI (agy): Ralph-loop mission hooks, 5 custom agents, parallel run_workflow pipelines, 5h/weekly quota bars (/usage), USD cost ledger & Full YOLO mode.",
   "author": {
     "name": "8-Sync-Dev",
     "url": "https://github.com/8-Sync-Dev"
   },
   "homepage": "https://github.com/8-Sync-Dev/oh-my-agy",
   "repository": "https://github.com/8-Sync-Dev/oh-my-agy",
-  "logo": "assets/logo.svg"
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/long-horizon Implement and verify the full feature end-to-end without stopping",
+    "/workflow-fanout Run a parallel audit and fix across all modules in this repo",
+    "/cost-hud Show my 5h & weekly quota pools and this week's USD spend"
+  ]
 }
