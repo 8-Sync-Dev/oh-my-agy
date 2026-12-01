@@ -1,10 +1,6 @@
 ---
 name: harness-yolo
-description: >-
-  Manage oh-my-agy Full Autonomous Harness & YOLO mode settings, active
-  long-horizon missions, and auto-compaction tuning for Antigravity CLI (agy).
-  Use when the user asks to enable/disable YOLO or harness mode, check mission
-  status, pause/resume/clear a Ralph loop, or run an unattended marathon task.
+description: "Manage oh-my-agy Full Harness/YOLO mode, active long-horizon missions, Ralph loops, and auto-compaction settings."
 ---
 
 # oh-my-agy Full Harness & YOLO Control Center

@@ -1,11 +1,6 @@
 ---
 name: long-horizon
-description: >-
-  Autonomous long-horizon engineering execution loop backed by oh-my-agy
-  compaction-proof mission checkpoints, Stop-hook continuation (Ralph loop),
-  parallel subagent waves, and strict verification gates. Use when the user
-  assigns a large, multi-step, or end-to-end engineering task that must run
-  autonomously until fully verified.
+description: "Autonomous long-horizon execution loop with checkpoints, Stop-hook Ralph continuation, subagents & verify gates."
 ---
 
 # Long-Horizon Autonomous Mission Protocol

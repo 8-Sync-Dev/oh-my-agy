@@ -16,7 +16,10 @@ use crate::ledger::Ledger;
 use crate::ls::collect_live_session_paths;
 use crate::mission::Mission;
 use crate::payload::{HookPayload, TranscriptStats};
-use crate::statusline::{format_tokens, format_usd};
+use crate::statusline::{
+    exhausted_buckets_for_model, format_tokens, format_usd, is_quota_exhausted,
+    QUOTA_EXHAUSTED_WARNING, QUOTA_RECOVERY_THRESHOLD,
+};
 use crate::time_util::{is_stamp_elapsed, unix_secs_now, write_stamp_secs};
 
 fn system_context_step(msg: &str) -> JsonValue {
@@ -399,6 +402,64 @@ where
                     check.reasons.join(" · ")
                 );
                 steps.push(user_markdown_step(&md));
+            }
+
+            let effective_model = if !payload.model_name.trim().is_empty() {
+                payload.model_name.clone()
+            } else {
+                ledger
+                    .sessions
+                    .get(&payload.conversation_id)
+                    .map(|s| s.model.clone())
+                    .unwrap_or_default()
+            };
+            let exhausted = exhausted_buckets_for_model(&ledger.quotas, &effective_model);
+            let prev_quota_alerted = ledger
+                .sessions
+                .get(&payload.conversation_id)
+                .map(|s| s.quota_alerted)
+                .unwrap_or(false);
+
+            if cfg.hooks.inline_budget_alerts && !exhausted.is_empty() && !prev_quota_alerted {
+                if let Some(s) = ledger.sessions.get_mut(&payload.conversation_id) {
+                    s.quota_alerted = true;
+                    dirty = true;
+                }
+                let bucket_labels: Vec<String> = exhausted
+                    .iter()
+                    .map(|q| {
+                        let lbl = if q.is_5h() {
+                            "5h"
+                        } else if q.is_weekly() {
+                            "wk"
+                        } else {
+                            q.id.as_str()
+                        };
+                        format!(
+                            "{}:{:.1}%",
+                            lbl,
+                            (q.remaining_fraction * 100.0).clamp(0.0, 100.0)
+                        )
+                    })
+                    .collect();
+                let md = format!(
+                    "> ⚠️ **oh-my-agy Quota Exhausted ({})**: {} · Chạy `oh-my-agy usage` để xem reset.",
+                    bucket_labels.join(", "),
+                    QUOTA_EXHAUSTED_WARNING
+                );
+                steps.push(user_markdown_step(&md));
+            } else if exhausted.is_empty() && prev_quota_alerted {
+                let any_near_empty = ledger
+                    .quotas
+                    .iter()
+                    .filter(|q| !q.disabled && (q.is_5h() || q.is_weekly()))
+                    .any(|q| is_quota_exhausted(q) || q.remaining_fraction <= QUOTA_RECOVERY_THRESHOLD);
+                if !any_near_empty {
+                    if let Some(s) = ledger.sessions.get_mut(&payload.conversation_id) {
+                        s.quota_alerted = false;
+                        dirty = true;
+                    }
+                }
             }
 
             if cfg.hooks.show_turn_footer {
@@ -893,5 +954,160 @@ mod tests {
         assert_eq!(spawn_count.get(), 2);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn post_invocation_warns_once_on_quota_exhaustion_and_stays_clean_above_10pct() {
+        use crate::payload::QuotaBucket;
+
+        let tmp = std::env::temp_dir().join(format!("oh-my-agy-quota-hook-{}", unix_nanos_now()));
+        let cache = tmp.join("cache");
+        let roots = AntiLitterRoots {
+            drive_root: Some(tmp.join("c_root")),
+            home: Some(tmp.join("home")),
+            projects: Some(tmp.join("projects")),
+        };
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let cfg = OhMyAgyConfig::default();
+        // Keep proactive-scan cooldown active (<600s) so warm PostInvocation touches zero roots
+        write_stamp_secs(&cache.join("proactive-scan.stamp"), unix_secs_now() - 60).unwrap();
+
+        // 1. Healthy quotas (>= 10%) -> zero warnings, returns "{}"
+        let mut ledger = Ledger::default();
+        ledger.update_quotas(vec![
+            QuotaBucket {
+                id: "gemini-5h".into(),
+                group: "Gemini Models".into(),
+                window: "5h".into(),
+                remaining_fraction: 0.45,
+                reset_in_seconds: Some(3600),
+                reset_time: None,
+                disabled: false,
+            },
+            QuotaBucket {
+                id: "3p-5h".into(),
+                group: "Claude and GPT models".into(),
+                window: "5h".into(),
+                remaining_fraction: 0.12,
+                reset_in_seconds: Some(3600),
+                reset_time: None,
+                disabled: false,
+            },
+        ]);
+        ledger.save(&tmp).unwrap();
+
+        let p = HookPayload {
+            conversation_id: "conv-q".into(),
+            model_name: "Claude Opus 4.6".into(),
+            hook_event_name: "PostInvocation".into(),
+            ..Default::default()
+        };
+        let clean_out = handle_hook_with_env(
+            Some("PostInvocation"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        );
+        assert_eq!(clean_out, "{}");
+
+        // 2. Active pool (3p-5h) drops to <= 1% -> emits fallback warning once
+        ledger.quotas[1].remaining_fraction = 0.005;
+        ledger.save(&tmp).unwrap();
+
+        let warn_out = parse_json(&handle_hook_with_env(
+            Some("PostInvocation"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        ))
+        .unwrap();
+        let md = warn_out.get("injectSteps").unwrap().as_arr().unwrap()[0]
+            .get_path(&["systemMessage", "metadata", "user_markdown"])
+            .and_then(|x| x.as_str())
+            .unwrap();
+        assert!(md.contains(QUOTA_EXHAUSTED_WARNING));
+        assert!(md.contains("5h:0.5%"));
+
+        // 3. Repeated PostInvocation while still exhausted must NOT spam
+        let repeat_out = handle_hook_with_env(
+            Some("PostInvocation"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        );
+        assert_eq!(repeat_out, "{}");
+
+        // 4. Quota resets (>= 10%) and later hits 0% again -> resets flag and alerts on next drop
+        let mut l2 = Ledger::load(&tmp);
+        l2.quotas[1].remaining_fraction = 0.90;
+        l2.save(&tmp).unwrap();
+        assert_eq!(
+            handle_hook_with_env(
+                Some("PostInvocation"),
+                &p,
+                &tmp,
+                &cfg,
+                None,
+                Some((&roots, &cache)),
+            ),
+            "{}"
+        );
+
+        let mut l3 = Ledger::load(&tmp);
+        l3.quotas[1].remaining_fraction = 0.0;
+        l3.save(&tmp).unwrap();
+        let rewarn = parse_json(&handle_hook_with_env(
+            Some("PostInvocation"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        ))
+        .unwrap();
+        let md2 = rewarn.get("injectSteps").unwrap().as_arr().unwrap()[0]
+            .get_path(&["systemMessage", "metadata", "user_markdown"])
+            .and_then(|x| x.as_str())
+            .unwrap();
+        assert!(md2.contains(QUOTA_EXHAUSTED_WARNING));
+
+        // 5. HookPayload carrying inline "quota" JSON also updates ledger and triggers warning
+        let inline_payload = HookPayload::from_json(
+            &parse_json(
+                r#"{
+                    "conversationId": "conv-inline-q",
+                    "modelName": "Gemini 4 Neon",
+                    "hookEventName": "PostInvocation",
+                    "quota": {
+                        "gemini-5h": { "remaining_fraction": 0.01, "reset_in_seconds": 1800 }
+                    }
+                }"#,
+            )
+            .unwrap(),
+        );
+        let inline_out = parse_json(&handle_hook_with_env(
+            Some("PostInvocation"),
+            &inline_payload,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        ))
+        .unwrap();
+        let md3 = inline_out.get("injectSteps").unwrap().as_arr().unwrap()[0]
+            .get_path(&["systemMessage", "metadata", "user_markdown"])
+            .and_then(|x| x.as_str())
+            .unwrap();
+        assert!(md3.contains(QUOTA_EXHAUSTED_WARNING));
+        assert!(md3.contains("5h:1.0%"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

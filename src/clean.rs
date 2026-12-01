@@ -4014,9 +4014,10 @@ mod tests {
         assert_eq!(find(&d5_old).unwrap().bucket, Bucket::Safe);
         assert_eq!(find(&d5_recent_child).unwrap().bucket, Bucket::Guarded);
 
-        // Apply quarantine (11 SAFE items)
+        // Apply quarantine (11 SAFE items on Windows where d4_locked is open-pid guarded; 12 on Unix)
+        let expected_safe = if cfg!(windows) { 11 } else { 12 };
         let app = apply_with_live_paths(&cache, &plan.token, false, false, &[]).unwrap();
-        assert_eq!(app.applied_count, 11);
+        assert_eq!(app.applied_count, expected_safe);
         assert!(app.errors.is_empty());
         assert!(!d1_c.exists());
         assert!(!d6_e2e_old.exists());
@@ -4024,10 +4025,10 @@ mod tests {
         assert!(dll1.exists());
         assert!(ask_file.exists());
 
-        // Undo restores all 11
+        // Undo restores all applied items
         drop(_lock_guard);
         let undo = undo_with_options(&cache, &plan.token).unwrap();
-        assert_eq!(undo.restored_count, 11);
+        assert_eq!(undo.restored_count, expected_safe);
         assert!(d1_c.is_dir());
         assert!(d6_tb.join("done.log").is_file());
 

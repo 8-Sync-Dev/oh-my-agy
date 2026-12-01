@@ -90,13 +90,45 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     out
 }
 
-fn model_uses_3p(model_name: &str) -> bool {
+pub const QUOTA_EXHAUSTED_THRESHOLD: f64 = 0.01;
+pub const QUOTA_RECOVERY_THRESHOLD: f64 = 0.05;
+pub const QUOTA_EXHAUSTED_WARNING: &str = "Quota 0% -> use fallback (GLM/other) until reset";
+
+pub fn model_uses_3p(model_name: &str) -> bool {
     let m = model_name.to_lowercase();
     m.contains("claude")
         || m.contains("sonnet")
         || m.contains("opus")
         || m.contains("haiku")
         || m.contains("gpt")
+}
+
+pub fn is_quota_exhausted(q: &QuotaBucket) -> bool {
+    !q.disabled && (q.is_5h() || q.is_weekly()) && q.remaining_fraction <= QUOTA_EXHAUSTED_THRESHOLD
+}
+
+pub fn has_exhausted_quota(quotas: &[&QuotaBucket]) -> bool {
+    quotas.iter().copied().any(is_quota_exhausted)
+}
+
+pub fn exhausted_buckets_for_model<'a>(
+    quotas: &'a [QuotaBucket],
+    model_name: &str,
+) -> Vec<&'a QuotaBucket> {
+    let pool: Vec<&QuotaBucket> = if model_name.trim().is_empty() {
+        quotas.iter().filter(|q| !q.disabled).collect()
+    } else {
+        let want_3p = model_uses_3p(model_name);
+        let mut filtered: Vec<&QuotaBucket> = quotas
+            .iter()
+            .filter(|q| !q.disabled && q.is_3p() == want_3p)
+            .collect();
+        if filtered.is_empty() {
+            filtered = quotas.iter().filter(|q| !q.disabled).collect();
+        }
+        filtered
+    };
+    pool.into_iter().filter(|q| is_quota_exhausted(q)).collect()
 }
 
 /// Picks `[5h, weekly]` buckets for the active model group (`Gemini Models` vs `Claude and GPT models`),
@@ -292,6 +324,9 @@ fn render_minimal(
             })
             .collect();
         parts.push(qparts.join(" "));
+        if has_exhausted_quota(quotas) {
+            parts.push(QUOTA_EXHAUSTED_WARNING.to_string());
+        }
     }
 
     if let Some(b) = git {
@@ -388,6 +423,13 @@ fn render_compact(
         let show_reset = width >= 100;
         if let Some(qstr) = format_dual_quotas(quotas, now_secs, show_reset, plain) {
             parts.push(format!("🔋 {}", qstr));
+            if has_exhausted_quota(quotas) {
+                parts.push(paint(
+                    &format!("⚠️ {}", QUOTA_EXHAUSTED_WARNING),
+                    "\x1b[1;38;5;196m",
+                    plain,
+                ));
+            }
         }
     }
 
@@ -540,6 +582,13 @@ fn render_dashboard(
     if cfg.display.show_quota {
         if let Some(qstr) = format_dual_quotas(quotas, now_secs, true, plain) {
             line2.push(format!("🔋 {}", qstr));
+            if has_exhausted_quota(quotas) {
+                line2.push(paint(
+                    &format!("⚠️ {}", QUOTA_EXHAUSTED_WARNING),
+                    "\x1b[1;38;5;196m",
+                    plain,
+                ));
+            }
         }
     }
 
@@ -625,6 +674,9 @@ fn render_powerline(
             })
             .collect();
         pills.push(pill(q_bg, 255, &format!("🔋 {}", qparts.join(" · "))));
+        if has_exhausted_quota(quotas) {
+            pills.push(pill(160, 255, &format!("⚠️ {}", QUOTA_EXHAUSTED_WARNING)));
+        }
     }
 
     if width >= 100 {
@@ -743,6 +795,48 @@ mod tests {
             assert!(rendered.contains("14.2%"));
             assert!(rendered.contains("5h:84.2%"));
             assert!(rendered.contains("wk:93.8%"));
+            assert!(!rendered.contains(QUOTA_EXHAUSTED_WARNING));
         }
+    }
+
+    #[test]
+    fn renders_quota_exhaustion_fallback_warning_when_5h_or_weekly_le_1pct() {
+        let mut p = sample_payload();
+        p.quotas[0].remaining_fraction = 0.009; // 0.9% <= 1% on gemini-5h
+        let ledger = Ledger::default();
+
+        for theme in [
+            Theme::Compact,
+            Theme::Dashboard,
+            Theme::Powerline,
+            Theme::Minimal,
+        ] {
+            let mut cfg = OhMyAgyConfig::default();
+            cfg.theme = theme;
+            let rendered = render_statusline(&p, &ledger, &cfg);
+            assert!(
+                rendered.contains(QUOTA_EXHAUSTED_WARNING),
+                "theme {:?} missing quota exhaustion warning: {}",
+                theme,
+                rendered
+            );
+        }
+
+        // Disabled exhausted bucket must NOT trigger warning
+        let mut p_dis = sample_payload();
+        p_dis.quotas[0].remaining_fraction = 0.0;
+        p_dis.quotas[0].disabled = true;
+        let cfg = OhMyAgyConfig::default();
+        assert!(!render_statusline(&p_dis, &ledger, &cfg).contains(QUOTA_EXHAUSTED_WARNING));
+
+        // Active Claude model ignores exhausted Gemini bucket when 3p is healthy, and warns when 3p hits 0%
+        let mut p_claude = sample_payload();
+        p_claude.model_name = "Claude Opus 4.6".into();
+        p_claude.quotas[0].remaining_fraction = 0.0; // gemini-5h = 0%
+        p_claude.quotas[2].remaining_fraction = 0.45; // 3p-5h = 45%
+        assert!(!render_statusline(&p_claude, &ledger, &cfg).contains(QUOTA_EXHAUSTED_WARNING));
+
+        p_claude.quotas[3].remaining_fraction = 0.0; // 3p-weekly = 0%
+        assert!(render_statusline(&p_claude, &ledger, &cfg).contains(QUOTA_EXHAUSTED_WARNING));
     }
 }

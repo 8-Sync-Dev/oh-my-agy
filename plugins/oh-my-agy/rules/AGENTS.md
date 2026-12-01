@@ -18,3 +18,8 @@ This environment uses the **oh-my-agy** official harness and real-time cost/quot
 - Activate `agent-clean` (`/agent-clean` or `oh-my-agy clean scan`) to audit and safely quarantine aged clutter (`SAFE` / `GUARDED` / `ASK` across `D1..D6`, including `LIVE_SESSION` protection for open `omp` + `agy` workspaces); never run `apply` without explicit user confirmation and the plan `--token`.
 - Activate `agy-ls` (`/agy-ls` or `oh-my-agy ls [--all]`) to inspect live Antigravity (`agy`) sessions merged with `omp` rooms (`8sync ls`).
 - Activate `agy-eco` (`/agy-eco` or `oh-my-agy eco [--apply] [--delete-backups]`) to audit conversation DBs/`conversations_precompact/`, `vmmemWSL` RAM, `docker ps -q`, and run lossless compaction + safe cleanup.
+
+## Model Policy & Bot-First Coordination Rule
+- **Primary Engines & Models**: Use **Claude** (`Opus` for planning/BA/review/debug, `Sonnet` for coding/dev/fast, `Fable` for deep architecture) and **`AGY`** (`gemini-4-neon` or Claude via AGY) as primary engines/models.
+- **GLM Last-Resort `429`-Only Fallback**: **`GLM` (`zai/glm-*`) is STRICTLY last-resort fallback ONLY when Claude & AGY hit `429` quota exhaustion (`0%` remaining)** — NEVER spawn or select `GLM` by default for Dev, BA, Review, or Chat! When `5h` or `weekly` quota drops to `0%` (`<= 1%`), HUD & `PostInvocation` surface `"Quota 0% -> use fallback (GLM/other) until reset"`.
+- **Bot-First Pure Chat**: Coordinate bots via HQ Group/Inbox/Staff (`hq.mjs` `send`/`tag`/`task`/`team`) pure chat messages — do NOT open multi-pane split CLI terminals inside HQ Bot rooms!

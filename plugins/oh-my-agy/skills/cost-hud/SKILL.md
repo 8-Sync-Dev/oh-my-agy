@@ -1,11 +1,6 @@
 ---
 name: cost-hud
-description: >-
-  Inspect real-time Antigravity CLI (agy) token usage, 5-hour and weekly quota
-  pools (/usage), session/daily/monthly USD cost reports, configure budget alerts
-  or YOLO mode, and switch or preview oh-my-agy HUD statusline themes. Use this
-  skill when the user asks about their agy spend, 5h/weekly quota, usage
-  breakdown, budget thresholds, YOLO mode, or statusline UI/UX.
+description: "Inspect agy token usage, 5h/weekly quota (/usage), USD cost reports, budget alerts, YOLO mode, and HUD themes."
 ---
 
 # oh-my-agy Cost HUD, 5h/Weekly Quota & Telemetry Skill

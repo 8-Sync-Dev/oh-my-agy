@@ -1,10 +1,6 @@
 ---
 name: harness-sync
-description: >-
-  Sync all 8sync/OMP skills, ECC managed skills, slash commands (/eccx-*, /ecc-*,
-  /agy-team, /hq-*, /rust-anything), and tier subagents into Antigravity CLI (agy)
-  via `oh-my-agy sync`. Use when the user asks to sync skills, commands, or agents
-  from the 8sync harness into agy-cli.
+description: "Sync 8sync/OMP skills, ECC skills, /eccx-*, /ecc-*, /agy-team, /hq-* commands & tier agents via oh-my-agy sync."
 ---
 
 # 8sync / OMP Harness Sync for Antigravity CLI (`agy`)

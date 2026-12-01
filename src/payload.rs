@@ -100,6 +100,43 @@ pub struct StatusPayload {
     pub cost_estimated: bool,
 }
 
+pub fn parse_quota_object(v: &JsonValue) -> Vec<QuotaBucket> {
+    let mut quotas = Vec::new();
+    let now = unix_secs_now();
+    if let Some(qobj) = v.get("quota").and_then(|q| q.as_obj()) {
+        for (id, val) in qobj {
+            if let Some(rem) = val.get_f64("remaining_fraction") {
+                let (inferred_group, inferred_window) = infer_group_and_window(id);
+                let group = val
+                    .get_str("group")
+                    .map(|s| s.to_string())
+                    .unwrap_or(inferred_group);
+                let window = val
+                    .get_str("window")
+                    .map(|s| s.to_string())
+                    .unwrap_or(inferred_window);
+                let reset_time = val.get_str("reset_time").map(|s| s.to_string());
+                let reset_in_seconds = val.get_u64("reset_in_seconds").or_else(|| {
+                    reset_time
+                        .as_deref()
+                        .and_then(|rt| countdown_secs_from_rfc3339(rt, now))
+                });
+                quotas.push(QuotaBucket {
+                    id: id.clone(),
+                    group,
+                    window,
+                    remaining_fraction: rem.clamp(0.0, 1.0),
+                    reset_in_seconds,
+                    reset_time,
+                    disabled: val.get_bool("disabled").unwrap_or(false),
+                });
+            }
+        }
+        sort_quotas(&mut quotas);
+    }
+    quotas
+}
+
 impl StatusPayload {
     pub fn from_json(v: &JsonValue) -> Self {
         let mut p = Self::default();
@@ -157,38 +194,7 @@ impl StatusPayload {
             });
         }
 
-        let now = unix_secs_now();
-        if let Some(qobj) = v.get("quota").and_then(|q| q.as_obj()) {
-            for (id, val) in qobj {
-                if let Some(rem) = val.get_f64("remaining_fraction") {
-                    let (inferred_group, inferred_window) = infer_group_and_window(id);
-                    let group = val
-                        .get_str("group")
-                        .map(|s| s.to_string())
-                        .unwrap_or(inferred_group);
-                    let window = val
-                        .get_str("window")
-                        .map(|s| s.to_string())
-                        .unwrap_or(inferred_window);
-                    let reset_time = val.get_str("reset_time").map(|s| s.to_string());
-                    let reset_in_seconds = val.get_u64("reset_in_seconds").or_else(|| {
-                        reset_time
-                            .as_deref()
-                            .and_then(|rt| countdown_secs_from_rfc3339(rt, now))
-                    });
-                    p.quotas.push(QuotaBucket {
-                        id: id.clone(),
-                        group,
-                        window,
-                        remaining_fraction: rem.clamp(0.0, 1.0),
-                        reset_in_seconds,
-                        reset_time,
-                        disabled: val.get_bool("disabled").unwrap_or(false),
-                    });
-                }
-            }
-            sort_quotas(&mut p.quotas);
-        }
+        p.quotas = parse_quota_object(v);
 
         if let Some(c) = v.get("cost") {
             if let Some(total) = c.get_f64("total_usd") {
@@ -264,6 +270,7 @@ pub struct HookPayload {
     pub fully_idle: bool,
     #[allow(dead_code)]
     pub continuation_active: bool,
+    pub quotas: Vec<QuotaBucket>,
 }
 
 impl Default for HookPayload {
@@ -278,6 +285,7 @@ impl Default for HookPayload {
             termination_reason: String::new(),
             fully_idle: true,
             continuation_active: false,
+            quotas: Vec::new(),
         }
     }
 }
@@ -331,6 +339,7 @@ impl HookPayload {
                 .get_bool("continuationActive")
                 .or_else(|| v.get_bool("continuation_active"))
                 .unwrap_or(false),
+            quotas: parse_quota_object(v),
         }
     }
 }

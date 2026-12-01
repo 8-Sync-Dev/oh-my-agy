@@ -29,6 +29,7 @@ pub struct SessionEntry {
     pub updated_ts: i64,
     pub last_ymd: String,
     pub alert_stage: u8,
+    pub quota_alerted: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -106,6 +107,7 @@ impl SessionEntry {
             "alert_stage".into(),
             JsonValue::Number(self.alert_stage as f64),
         );
+        m.insert("quota_alerted".into(), JsonValue::Bool(self.quota_alerted));
         JsonValue::Object(m)
     }
 
@@ -127,6 +129,7 @@ impl SessionEntry {
             updated_ts: v.get("updated_ts").and_then(|x| x.as_i64()).unwrap_or(0),
             last_ymd: v.get_str("last_ymd").unwrap_or("").to_string(),
             alert_stage: v.get_u64("alert_stage").unwrap_or(0).min(255) as u8,
+            quota_alerted: v.get_bool("quota_alerted").unwrap_or(false),
         }
     }
 }
@@ -396,12 +399,15 @@ impl Ledger {
 
     /// Updates ledger from a lifecycle hook + scanned `transcript.jsonl`.
     pub fn record_hook(&mut self, h: &HookPayload, stats: Option<&TranscriptStats>) -> bool {
+        let mut dirty = false;
+        if !h.quotas.is_empty() && self.update_quotas(h.quotas.clone()) {
+            dirty = true;
+        }
         if h.conversation_id.is_empty() {
-            return false;
+            return dirty;
         }
         let now = unix_secs_now();
         let today = today_local_ymd();
-        let mut dirty = false;
 
         let is_new = !self.sessions.contains_key(&h.conversation_id);
         let entry = self

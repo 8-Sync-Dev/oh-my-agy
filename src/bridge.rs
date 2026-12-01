@@ -40,6 +40,7 @@ const TIER1_OMP_SKILLS: &[&str] = &[
     "8sync-cli",
     "agent-browser",
     "agent-desktop",
+    "agy-team",
     "ai-microservice-design",
     "assp-skill",
     "autoresearch",
@@ -407,6 +408,66 @@ fn is_valid_command_file(file_name: &str) -> bool {
     !stem.is_empty() && !stem.contains(".bak") && !stem.ends_with(".new") && !stem.ends_with(".tmp")
 }
 
+const BOT_TEAM_MODEL_POLICY_NOTE: &str = "> **Model Policy & Bot-First Pure Chat**: Primary engines/models are **Claude (`Opus` planning/BA/review/debug, `Sonnet` coding/dev/fast, `Fable` deep arch)** and **`AGY` (`gemini-4-neon` / Claude via AGY)**. **`GLM` (`zai/glm-*`) is STRICTLY last-resort fallback ONLY when Claude & AGY hit `429` (`0%` quota remaining)** — NEVER select `GLM` by default! Coordinate bots via `hq.mjs` pure chat (`send`/`tag`/`task`/`team`) — do NOT open multi-pane split CLI terminals inside HQ Bot rooms.";
+
+fn strip_default_glm_tokens(line: &str) -> String {
+    let mut s = line.to_string();
+    for pat in [
+        ", `glm-5.4`",
+        "`glm-5.4`, ",
+        ", `glm-5.3`",
+        "`glm-5.3`, ",
+        ", `glm-5.3-flash`",
+        "`glm-5.3-flash`, ",
+        ", `glm-5.2`",
+        "`glm-5.2`, ",
+        ", `zai/glm-5.4`",
+        ", `zai/glm-5.3`",
+        " / glm-5.4",
+        "glm-5.4 / ",
+        " / glm-5.3",
+        "glm-5.3 / ",
+        " / glm-5.2",
+        "glm-5.2 / ",
+        " / zai/glm-5.3",
+        "zai/glm-5.3 / ",
+    ] {
+        s = s.replace(pat, "");
+    }
+    s
+}
+
+fn sanitize_bridged_body(slug: &str, body: &str) -> String {
+    let trimmed = body.trim_start_matches(['\r', '\n']);
+    if !matches!(slug, "agy-team" | "hq-team") {
+        return trimmed.to_string();
+    }
+    let filtered_lines: Vec<String> = trimmed
+        .lines()
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            !(lower.contains("multiterm")
+                && !lower.contains("never")
+                && !lower.contains("do not")
+                && !lower.contains("không"))
+        })
+        .map(|line| {
+            let lower = line.to_lowercase();
+            if lower.contains("429") || lower.contains("fallback") || lower.contains("last-resort") {
+                line.to_string()
+            } else {
+                strip_default_glm_tokens(line)
+            }
+        })
+        .collect();
+    let cleaned = filtered_lines.join("\n");
+    if cleaned.contains("Bot-First Pure Chat") && cleaned.contains("429") {
+        cleaned
+    } else {
+        format!("{}\n\n{}", BOT_TEAM_MODEL_POLICY_NOTE, cleaned)
+    }
+}
+
 fn build_normalized_skill_md(slug: &str, raw: &str, src_dir: &Path) -> Option<(String, String)> {
     let (desc, body) = match split_frontmatter(raw) {
         Some((fm, b)) => (parse_fm_field(fm, "description")?, b),
@@ -419,6 +480,7 @@ fn build_normalized_skill_md(slug: &str, raw: &str, src_dir: &Path) -> Option<(S
     } else {
         String::new()
     };
+    let clean_body = sanitize_bridged_body(slug, body);
     let rendered = format!(
         "---\nname: {}\ndescription: {}\n---\n\n> **8sync Harness Skill (`{}`)**: Source `{}` (scripts/references live there).{}\n\n{}\n",
         slug,
@@ -426,7 +488,7 @@ fn build_normalized_skill_md(slug: &str, raw: &str, src_dir: &Path) -> Option<(S
         slug,
         clean_src,
         full_note,
-        body.trim_start_matches(['\r', '\n'])
+        clean_body
     );
     Some((short_desc, rendered))
 }
@@ -445,6 +507,7 @@ fn build_command_skill_md(slug: &str, raw: &str) -> (String, String) {
     let hint_line = hint
         .map(|h| format!(" Arguments: `{}`.", h))
         .unwrap_or_default();
+    let clean_body = sanitize_bridged_body(slug, body);
     let rendered = format!(
         "---\nname: {}\ndescription: {}\n---\n\n> **Antigravity CLI (`/{}`)**: Treat text after `/{}` as `$ARGUMENTS`.{} Resolve `skill://<name>` at `~/.omp/skills/<name>/SKILL.md` or `~/.omp/agent/managed-skills/<name>/SKILL.md`, and `<ECC>` at `~/.cache/8sync/ecc/`.\n\n{}\n",
         slug,
@@ -452,7 +515,7 @@ fn build_command_skill_md(slug: &str, raw: &str) -> (String, String) {
         slug,
         slug,
         hint_line,
-        body.trim_start_matches(['\r', '\n'])
+        clean_body
     );
     (short_desc, rendered)
 }
@@ -650,9 +713,16 @@ pub fn sync_harness_with_mode(home: &Path, lean: bool, all: bool) -> Result<Sync
     let catalog_indexed = catalog_lines.len();
     if !catalog_lines.is_empty() {
         let cat_slug = "ecc-skill-catalog".to_string();
+        let cat_desc = compact_desc(
+            &format!(
+                "On-demand index of {} specialist 8sync/ECC skills & commands (Blender, Java/Kotlin, Go, Perl, OVH, ops runbooks).",
+                catalog_indexed
+            ),
+            MAX_DESC_CHARS,
+        );
         let cat_md = format!(
-            "---\nname: ecc-skill-catalog\ndescription: \"On-demand index of {} specialist 8sync/ECC skills & commands (Blender, Java/Kotlin, Go, Perl, OVH, ops runbooks).\"\n---\n\n# 8sync & ECC Specialist Skill Catalog ({} entries)\n\nTo activate any specialist skill or command below, call `read_file` on its exact path and follow its instructions:\n\n{}\n",
-            catalog_indexed,
+            "---\nname: ecc-skill-catalog\ndescription: {}\n---\n\n# 8sync & ECC Specialist Skill Catalog ({} entries)\n\nTo activate any specialist skill or command below, call `read_file` on its exact path and follow its instructions:\n\n{}\n",
+            yaml_double_quoted(&cat_desc),
             catalog_indexed,
             catalog_lines.join("\n")
         );
@@ -803,6 +873,75 @@ mod tests {
         let rules_md = fs::read_to_string(main_plugin.join("rules/AGENTS.md")).unwrap();
         assert!(rules_md.contains("Zero-Litter Scratch Rule"));
         assert!(rules_md.contains("/agy-eco"));
+        assert!(rules_md.contains("Model Policy & Bot-First Coordination Rule"));
+        assert!(rules_md.contains("429"));
+        assert!(rules_md.contains("Bot-First Pure Chat"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundled_skills_respect_115_char_desc_budget_and_enforce_claude_agy_bot_first_policy() {
+        for (rel, content) in BUNDLED_PLUGIN_FILES {
+            if rel.starts_with("skills/") && rel.ends_with("/SKILL.md") {
+                let (fm, _) = split_frontmatter(content)
+                    .unwrap_or_else(|| panic!("missing frontmatter in {}", rel));
+                let desc = parse_fm_field(fm, "description")
+                    .unwrap_or_else(|| panic!("missing description in {}", rel));
+                assert!(
+                    desc.chars().count() <= MAX_DESC_CHARS,
+                    "{} description exceeds {} chars ({}): {}",
+                    rel,
+                    MAX_DESC_CHARS,
+                    desc.chars().count(),
+                    desc
+                );
+            }
+            if rel.ends_with(".md") {
+                assert!(
+                    !content.to_lowercase().contains("multiterm"),
+                    "{} must never contain MultiTerm instructions",
+                    rel
+                );
+            }
+        }
+
+        // Verify agy-team bridging strips GLM default examples, strips MultiTerm, compacts desc <= 115, and injects policy
+        let root = std::env::temp_dir().join(format!("oh-my-agy-team-bridge-{}", unix_nanos_now()));
+        fs::create_dir_all(root.join(".omp/agent/commands")).unwrap();
+        fs::create_dir_all(root.join(".omp/agent/agents")).unwrap();
+        fs::write(
+            root.join(".omp/agent/commands/agy-team.md"),
+            "---\nname: agy-team\ndescription: \"Phỏng vấn chọn đội hình đa CLI (AGY + OMP + Codex) & model theo độ phức tạp task, rồi tạo/điều phối nhóm bot thật qua hq.mjs\"\n---\nUse --model (ví dụ `opus`, `fable`, `sonnet`, `glm-5.4`, `gpt-5.4`).\nMultiTerm split pane launch.\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(".omp/agent/agents/coder.md"),
+            "---\nname: coder\ndescription: \"Mid-tier coder\"\nmodel: \"anthropic/claude-sonnet-5-5:medium, zai/glm-5.3:medium\"\n---\nCode feature.\n",
+        )
+        .unwrap();
+
+        let rep = sync_harness(&root, false).unwrap();
+        assert_eq!(rep.commands_bridged, 1);
+
+        let bridged_team = fs::read_to_string(
+            root.join(".gemini/config/plugins/8sync/skills/agy-team/SKILL.md"),
+        )
+        .unwrap();
+        let (fm, _) = split_frontmatter(&bridged_team).unwrap();
+        let team_desc = parse_fm_field(fm, "description").unwrap();
+        assert!(team_desc.chars().count() <= MAX_DESC_CHARS);
+        assert!(!bridged_team.contains("glm-5.4"));
+        assert!(!bridged_team.to_lowercase().contains("multiterm"));
+        assert!(bridged_team.contains("Bot-First Pure Chat"));
+        assert!(bridged_team.contains("429"));
+
+        let bridged_coder = fs::read_to_string(
+            root.join(".gemini/config/plugins/oh-my-agy/agents/coder.md"),
+        )
+        .unwrap();
+        assert!(!bridged_coder.contains("zai/glm"));
+        assert!(!bridged_coder.contains("model:"));
 
         let _ = fs::remove_dir_all(&root);
     }

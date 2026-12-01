@@ -1,9 +1,6 @@
 ---
 name: workflow-fanout
-description: >-
-  Run official Antigravity Python run_workflow scripts for parallel multi-agent
-  map-reduce implementation and multi-angle codebase audit-and-fix pipelines.
-  Use when a task fans out across many files, modules, or review angles.
+description: "Run Python run_workflow scripts for parallel map-reduce implementation and 4-angle codebase audit-and-fix flows."
 ---
 
 # Parallel Multi-Agent Workflows (`run_workflow`)

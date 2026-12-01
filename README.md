@@ -4,7 +4,7 @@
   <p><strong>Official Autonomous Long-Horizon Harness &amp; Real-Time Usage / 5h-Weekly Quota / Cost HUD for Google Antigravity CLI (<code>agy</code>)</strong></p>
 
   <p>
-    <a href="https://github.com/8-Sync-Dev/oh-my-agy/releases"><img src="https://img.shields.io/badge/release-v1.2.1-38BDF8?style=flat-square" alt="Release v1.2.1" /></a>
+    <a href="https://github.com/8-Sync-Dev/oh-my-agy/releases"><img src="https://img.shields.io/badge/release-v1.2.2-38BDF8?style=flat-square" alt="Release v1.2.2" /></a>
     <img src="https://img.shields.io/badge/rust-pure%20std%20(0%20deps)-F97316?style=flat-square&logo=rust" alt="Zero-Dependency Rust" />
     <img src="https://img.shields.io/badge/startup-%3C1ms-34D399?style=flat-square" alt="Sub-millisecond startup" />
     <img src="https://img.shields.io/badge/agy%20plugin-8%20skills%20%C2%B7%205%20agents%20%C2%B7%20hooks-A855F7?style=flat-square" alt="Antigravity Plugin" />
@@ -14,7 +14,7 @@
 
 ---
 
-**`oh-my-agy` v1.2.1** turns **Google Antigravity CLI (`agy`)** into an unstoppable **Full-YOLO Autonomous Long-Horizon Engineering Harness** paired with a blazing-fast (`<1ms`, zero-dependency Rust) **real-time HUD**, **live `agy` + `omp` session inspector (`ls` / `agy ls` + `/agy-ls`)**, **fail-closed workspace & scratch cleaner (`clean` / `gc` + `/agent-clean` across `D1..D6` with cross-engine `LIVE_SESSION` guard & merged-PR patch backups)**, **eco disk & WSL2/Docker optimizer (`eco` + `/agy-eco`)**, **Zero-Litter Scratch Rule (`$TEMP/oh-my-agy-scratch/`) + Zero-I/O throttled Anti-Litter hooks + 6h gated background conversation DB compaction**, **5-hour & weekly quotas (`/usage`)**, **USD session/subagent/daily cost**, **dynamic terminal title**, and **zero-token budget alerts**.
+**`oh-my-agy` v1.2.2** turns **Google Antigravity CLI (`agy`)** into an unstoppable **Full-YOLO Autonomous Long-Horizon Engineering Harness** paired with a blazing-fast (`<1ms`, zero-dependency Rust) **real-time HUD**, **Bot-First pure-chat coordination & Claude/AGY primary model discipline (`GLM` strictly `429`-only fallback)**, **live `agy` + `omp` session inspector (`ls` / `agy ls` + `/agy-ls`)**, **fail-closed workspace & scratch cleaner (`clean` / `gc` + `/agent-clean` across `D1..D6` with cross-engine `LIVE_SESSION` guard & merged-PR patch backups)**, **eco disk & WSL2/Docker optimizer (`eco` + `/agy-eco`)**, **Zero-Litter Scratch Rule (`$TEMP/oh-my-agy-scratch/`) + Zero-I/O throttled Anti-Litter hooks + 6h gated background conversation DB compaction**, **5-hour & weekly quotas (`/usage`) + `0%` exhaustion fallback alerts**, **USD session/subagent/daily cost**, **dynamic terminal title**, and **zero-token budget alerts**.
 
 ## 🚀 The 6 Official Harness Pillars
 

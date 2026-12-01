@@ -1,8 +1,8 @@
 {
   "name": "oh-my-agy",
   "displayName": "oh-my-agy Autonomous Harness & HUD",
-  "version": "1.2.1",
-  "description": "Official autonomous long-horizon harness, 8sync/ECC skill & slash-command bridge, fail-closed workspace cleaner (`clean`/`gc` + `/agent-clean` with cross-engine LIVE_SESSION guard), live session inspector (`ls` + `/agy-ls`), eco DB/WSL2 optimizer (`eco` + `/agy-eco`), zero-I/O throttled hooks, and real-time Rust HUD for Antigravity CLI (agy).",
+  "version": "1.2.2",
+  "description": "Official autonomous long-horizon harness, Bot-First pure-chat & Claude/AGY primary model discipline (GLM 429 fallback only), 8sync/ECC skill bridge (0 evictions), fail-closed cleaner (`clean`/`gc` + `/agent-clean`), live session inspector (`ls` + `/agy-ls`), eco optimizer (`eco` + `/agy-eco`), zero-I/O throttled hooks, quota-exhaustion alerts, and real-time Rust HUD for Antigravity CLI (agy).",
   "author": {
     "name": "8-Sync-Dev",
     "url": "https://github.com/8-Sync-Dev"

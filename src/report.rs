@@ -4,7 +4,10 @@ use crate::config::OhMyAgyConfig;
 use crate::json::{to_json_pretty, JsonValue};
 use crate::ledger::Ledger;
 use crate::payload::{QuotaBucket, TranscriptStats};
-use crate::statusline::{color_for_ratio, format_tokens, format_usd, progress_bar};
+use crate::statusline::{
+    color_for_ratio, format_tokens, format_usd, is_quota_exhausted, progress_bar,
+    QUOTA_EXHAUSTED_WARNING,
+};
 use crate::time_util::{format_countdown, last_n_days_ymds, unix_secs_now};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,6 +338,9 @@ pub fn render_usage_quotas(
                 q.group, win, rem, used, reset
             ));
         }
+        if quotas.iter().any(is_quota_exhausted) {
+            out.push_str(&format!("\n> ⚠️ {}\n", QUOTA_EXHAUSTED_WARNING));
+        }
         return out;
     }
 
@@ -371,6 +377,12 @@ pub fn render_usage_quotas(
         out.push_str(&format!(
             "    {:<14} {}{}\x1b[0m  {}{:>5.1}%\x1b[0m  \x1b[2m{}\x1b[0m\n",
             win_lbl, col, bar, col, rem_pct, reset
+        ));
+    }
+    if quotas.iter().any(is_quota_exhausted) {
+        out.push_str(&format!(
+            "\n  \x1b[1;38;5;196m⚠️ {}\x1b[0m\n",
+            QUOTA_EXHAUSTED_WARNING
         ));
     }
     out
