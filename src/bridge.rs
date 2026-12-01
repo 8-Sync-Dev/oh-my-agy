@@ -254,8 +254,36 @@ fn copy_dir_recursive_if_changed(src: &Path, dst: &Path) -> Result<usize, String
     Ok(changed)
 }
 
-/// Sync bundled `plugins/oh-my-agy` from a local repo checkout (cwd or near current exe) if present.
+const BUNDLED_PLUGIN_FILES: &[(&str, &str)] = &[
+    ("plugin.json", include_str!("../plugins/oh-my-agy/plugin.json")),
+    ("hooks.json", include_str!("../plugins/oh-my-agy/hooks.json")),
+    ("rules/AGENTS.md", include_str!("../plugins/oh-my-agy/rules/AGENTS.md")),
+    ("scripts/hook-runner.sh", include_str!("../plugins/oh-my-agy/scripts/hook-runner.sh")),
+    ("assets/logo.svg", include_str!("../plugins/oh-my-agy/assets/logo.svg")),
+    ("agents/architect-planner.md", include_str!("../plugins/oh-my-agy/agents/architect-planner.md")),
+    ("agents/autopilot.md", include_str!("../plugins/oh-my-agy/agents/autopilot.md")),
+    ("agents/bug-hunter.md", include_str!("../plugins/oh-my-agy/agents/bug-hunter.md")),
+    ("agents/parallel-implementer.md", include_str!("../plugins/oh-my-agy/agents/parallel-implementer.md")),
+    ("agents/verifier-qa.md", include_str!("../plugins/oh-my-agy/agents/verifier-qa.md")),
+    ("skills/agent-clean/SKILL.md", include_str!("../plugins/oh-my-agy/skills/agent-clean/SKILL.md")),
+    ("skills/agy-ls/SKILL.md", include_str!("../plugins/oh-my-agy/skills/agy-ls/SKILL.md")),
+    ("skills/cost-hud/SKILL.md", include_str!("../plugins/oh-my-agy/skills/cost-hud/SKILL.md")),
+    ("skills/harness-sync/SKILL.md", include_str!("../plugins/oh-my-agy/skills/harness-sync/SKILL.md")),
+    ("skills/harness-yolo/SKILL.md", include_str!("../plugins/oh-my-agy/skills/harness-yolo/SKILL.md")),
+    ("skills/long-horizon/SKILL.md", include_str!("../plugins/oh-my-agy/skills/long-horizon/SKILL.md")),
+    ("skills/workflow-fanout/SKILL.md", include_str!("../plugins/oh-my-agy/skills/workflow-fanout/SKILL.md")),
+    ("skills/workflow-fanout/scripts/deep_audit_fix.py", include_str!("../plugins/oh-my-agy/skills/workflow-fanout/scripts/deep_audit_fix.py")),
+    ("skills/workflow-fanout/scripts/map_reduce_implement.py", include_str!("../plugins/oh-my-agy/skills/workflow-fanout/scripts/map_reduce_implement.py")),
+];
+
+/// Sync bundled `plugins/oh-my-agy` from a local repo checkout if present,
+/// falling back to the embedded `plugins/oh-my-agy` assets compiled into the binary.
 pub fn sync_local_plugin(home: &Path) -> Result<usize, String> {
+    let dst = home
+        .join(".gemini")
+        .join("config")
+        .join("plugins")
+        .join("oh-my-agy");
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("plugins").join("oh-my-agy"));
@@ -268,15 +296,20 @@ pub fn sync_local_plugin(home: &Path) -> Result<usize, String> {
     }
     for src in candidates {
         if src.join("plugin.json").is_file() {
-            let dst = home
-                .join(".gemini")
-                .join("config")
-                .join("plugins")
-                .join("oh-my-agy");
             return copy_dir_recursive_if_changed(&src, &dst);
         }
     }
-    Ok(0)
+    let mut changed = 0usize;
+    for (rel, content) in BUNDLED_PLUGIN_FILES {
+        let mut target = dst.clone();
+        for seg in rel.split('/') {
+            target.push(seg);
+        }
+        if write_if_changed(&target, content)? {
+            changed += 1;
+        }
+    }
+    Ok(changed)
 }
 
 fn split_frontmatter(raw: &str) -> Option<(&str, &str)> {
@@ -755,6 +788,12 @@ mod tests {
         assert!(!skills_root.join("niche-blender-tool/SKILL.md").exists());
         let catalog = fs::read_to_string(skills_root.join("ecc-skill-catalog/SKILL.md")).unwrap();
         assert!(catalog.contains("niche-blender-tool"));
+
+        let main_plugin = root.join(".gemini/config/plugins/oh-my-agy");
+        assert!(main_plugin.join("skills/agent-clean/SKILL.md").is_file());
+        assert!(main_plugin.join("skills/agy-ls/SKILL.md").is_file());
+        let rules_md = fs::read_to_string(main_plugin.join("rules/AGENTS.md")).unwrap();
+        assert!(rules_md.contains("Zero-Litter Scratch Rule"));
 
         let _ = fs::remove_dir_all(&root);
     }

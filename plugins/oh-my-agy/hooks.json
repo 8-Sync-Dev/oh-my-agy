@@ -18,14 +18,14 @@
       {
         "type": "command",
         "command": "oh-my-agy hook PostInvocation || sh ./scripts/hook-runner.sh PostInvocation || echo {}",
-        "timeout": 5
+        "timeout": 10
       }
     ],
     "Stop": [
       {
         "type": "command",
         "command": "oh-my-agy hook Stop || sh ./scripts/hook-runner.sh Stop || echo {\"decision\":\"stop\"}",
-        "timeout": 15
+        "timeout": 20
       }
     ]
   }

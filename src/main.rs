@@ -1,9 +1,11 @@
 mod bridge;
+mod clean;
 mod config;
 mod hooks;
 mod installer;
 mod json;
 mod ledger;
+mod ls;
 mod mission;
 mod payload;
 mod report;
@@ -96,6 +98,11 @@ COMMANDS:
                              Options: --harness --yolo --no-sync --settings-path <file> --bin-dir <dir>
   sync [options]             Bridge 8sync/OMP skills, ECC skills, slash commands & tier agents into agy-cli
                              Options: --lean --all --quiet --home <dir>
+  ls [options]               List live & recent Antigravity (`agy`) + `omp` sessions (alias: `agy ls`, `/agy-ls`)
+                             Options: --all --dir <path> --json --markdown
+  clean <subcommand>         Fail-closed workspace & scratch cleaner (alias: `gc`, skill `/agent-clean`)
+                             Subcommands: scan [--roots <p>] [--min-age 24h] [--temp-age 6h] [--e2e-age 1h] [--ego-age 7d] [--json|--markdown]
+                                          apply --token <8hex> [--hard] | undo <token> | purge-trash [--older-than 7d]
   uninstall [--settings-path <file>]
                              Remove oh-my-agy statusLine/title entries from settings.json
   doctor [options]           Check installation, settings.json, config, and ledger health (alias: `status`)
@@ -156,6 +163,9 @@ fn main() {
         "budget" => cmd_budget(&data_dir, rest),
         "install" => cmd_install(&data_dir, rest),
         "sync" | "sync-harness" => cmd_sync(rest),
+        "ls" => ls::cmd_ls(rest),
+        "agy" => ls::cmd_agy(rest),
+        "clean" | "gc" => clean::cmd_clean(rest),
         "uninstall" => cmd_uninstall(rest),
         "doctor" | "status" => cmd_doctor(&data_dir, rest),
         other => {

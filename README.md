@@ -4,17 +4,17 @@
   <p><strong>Official Autonomous Long-Horizon Harness &amp; Real-Time Usage / 5h-Weekly Quota / Cost HUD for Google Antigravity CLI (<code>agy</code>)</strong></p>
 
   <p>
-    <a href="https://github.com/8-Sync-Dev/oh-my-agy/releases"><img src="https://img.shields.io/badge/release-v1.0.1-38BDF8?style=flat-square" alt="Release v1.0.1" /></a>
+    <a href="https://github.com/8-Sync-Dev/oh-my-agy/releases"><img src="https://img.shields.io/badge/release-v1.2.0-38BDF8?style=flat-square" alt="Release v1.2.0" /></a>
     <img src="https://img.shields.io/badge/rust-pure%20std%20(0%20deps)-F97316?style=flat-square&logo=rust" alt="Zero-Dependency Rust" />
     <img src="https://img.shields.io/badge/startup-%3C1ms-34D399?style=flat-square" alt="Sub-millisecond startup" />
-    <img src="https://img.shields.io/badge/agy%20plugin-4%20skills%20%C2%B7%205%20agents%20%C2%B7%20hooks-A855F7?style=flat-square" alt="Antigravity Plugin" />
+    <img src="https://img.shields.io/badge/agy%20plugin-7%20skills%20%C2%B7%205%20agents%20%C2%B7%20hooks-A855F7?style=flat-square" alt="Antigravity Plugin" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-818CF8?style=flat-square" alt="MIT License" /></a>
   </p>
 </div>
 
 ---
 
-**`oh-my-agy` v1.0.1** turns **Google Antigravity CLI (`agy`)** into an unstoppable **Full-YOLO Autonomous Long-Horizon Engineering Harness** paired with a blazing-fast (`<1ms`, zero-dependency Rust) **real-time HUD** for **5-hour & weekly quotas (`/usage`)**, **USD session/subagent/daily cost**, **dynamic terminal title**, and **zero-token budget alerts**.
+**`oh-my-agy` v1.2.0** turns **Google Antigravity CLI (`agy`)** into an unstoppable **Full-YOLO Autonomous Long-Horizon Engineering Harness** paired with a blazing-fast (`<1ms`, zero-dependency Rust) **real-time HUD**, **live `agy` + `omp` session inspector (`ls` / `agy ls` + `/agy-ls`)**, **fail-closed workspace & scratch cleaner (`clean` / `gc` + `/agent-clean` across `D1..D6` with cross-engine `LIVE_SESSION` guard & merged-PR patch backups)**, **Zero-Litter Scratch Rule (`$TEMP/oh-my-agy-scratch/`) + Proactive Anti-Litter & 12h Stop-hook auto-prune**, **5-hour & weekly quotas (`/usage`)**, **USD session/subagent/daily cost**, **dynamic terminal title**, and **zero-token budget alerts**.
 
 ## 🚀 The 6 Official Harness Pillars
 
@@ -122,6 +122,16 @@ oh-my-agy budget --turn-footer on --hard-stop off
 # Diagnostics & clean uninstall
 oh-my-agy doctor
 oh-my-agy uninstall
+
+# Live Antigravity (`agy`) & `omp` session list (skill: `/agy-ls`)
+oh-my-agy ls --all
+oh-my-agy agy ls --dir . --json
+
+# Fail-closed workspace & scratch cleanup (alias: `gc`, skill: `/agent-clean`)
+oh-my-agy clean scan --markdown
+oh-my-agy clean apply --token <8hex>
+oh-my-agy clean undo <token>
+oh-my-agy clean purge-trash --older-than 7d
 ```
 
 ---

@@ -1,6 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::clean::{
+    cleanup_scratch_12h, default_cache_dir, default_scratch_dir, enforce_proactive_anti_litter,
+    AntiLitterRoots, ANTI_LITTER_RECENT_WINDOW_SECS,
+};
+use crate::ls::collect_live_session_paths;
 use crate::config::OhMyAgyConfig;
 use crate::json::{to_json_compact, JsonValue};
 use crate::ledger::Ledger;
@@ -98,6 +103,38 @@ pub fn handle_hook(
     data_dir: &Path,
     cfg: &OhMyAgyConfig,
 ) -> String {
+    let scratch_dir = default_scratch_dir();
+    let litter_roots = AntiLitterRoots::default();
+    let cache_dir = default_cache_dir();
+    handle_hook_with_env(
+        event_override,
+        payload,
+        data_dir,
+        cfg,
+        Some(&scratch_dir),
+        Some((&litter_roots, &cache_dir)),
+    )
+}
+
+#[cfg(test)]
+pub fn handle_hook_with_scratch(
+    event_override: Option<&str>,
+    payload: &HookPayload,
+    data_dir: &Path,
+    cfg: &OhMyAgyConfig,
+    scratch_dir: Option<&Path>,
+) -> String {
+    handle_hook_with_env(event_override, payload, data_dir, cfg, scratch_dir, None)
+}
+
+pub fn handle_hook_with_env(
+    event_override: Option<&str>,
+    payload: &HookPayload,
+    data_dir: &Path,
+    cfg: &OhMyAgyConfig,
+    scratch_dir: Option<&Path>,
+    anti_litter: Option<(&AntiLitterRoots, &Path)>,
+) -> String {
     let event = event_override
         .filter(|s| !s.is_empty())
         .unwrap_or(&payload.hook_event_name);
@@ -124,12 +161,25 @@ pub fn handle_hook(
             JsonValue::Object(m)
         }
         "Stop" => {
+            if let Some(sdir) = scratch_dir {
+                cleanup_scratch_12h(sdir);
+            }
+            if let Some((roots, cache)) = anti_litter {
+                let live_paths = collect_live_session_paths(false);
+                let _ = enforce_proactive_anti_litter(
+                    roots,
+                    cache,
+                    &live_paths,
+                    ANTI_LITTER_RECENT_WINDOW_SECS,
+                );
+            }
             let check = evaluate_budgets(session_usd, &ledger, cfg);
             let hard_stopped = cfg.budgets.hard_stop && check.stage >= 2;
             let normal_stop = payload.termination_reason.is_empty()
                 || payload.termination_reason == "NO_TOOL_CALL";
 
             let mut m = BTreeMap::new();
+            let mut continued = false;
             if normal_stop && payload.fully_idle && !hard_stopped && !payload.cwd.is_empty() {
                 if let Some((mpath, mut mission)) = Mission::find_for_cwd(Path::new(&payload.cwd)) {
                     if mission.is_active() {
@@ -140,7 +190,7 @@ pub fn handle_hook(
                             let reason = mission.render_anchor();
                             m.insert("decision".into(), JsonValue::String("continue".into()));
                             m.insert("reason".into(), JsonValue::String(reason));
-                            return to_json_compact(&JsonValue::Object(m));
+                            continued = true;
                         } else {
                             mission.status = "paused".to_string();
                             mission.updated_ts = unix_secs_now();
@@ -149,8 +199,10 @@ pub fn handle_hook(
                     }
                 }
             }
-            // `Stop` requires `"decision"` (any string != "continue" allows stopping)
-            m.insert("decision".into(), JsonValue::String("stop".into()));
+            if !continued {
+                // `Stop` requires `"decision"` (any string != "continue" allows stopping)
+                m.insert("decision".into(), JsonValue::String("stop".into()));
+            }
             JsonValue::Object(m)
         }
         "SessionStart" => {
@@ -271,6 +323,25 @@ pub fn handle_hook(
                 steps.push(user_markdown_step(&md));
             }
 
+            if let Some((roots, cache)) = anti_litter {
+                let live_paths = collect_live_session_paths(false);
+                let rep = enforce_proactive_anti_litter(
+                    roots,
+                    cache,
+                    &live_paths,
+                    ANTI_LITTER_RECENT_WINDOW_SECS,
+                );
+                if !rep.quarantined.is_empty() {
+                    let msg = format!(
+                        "[Zero-Litter Guard] Quarantined {} newly dropped probe item(s) ({}) to trash (undo: `oh-my-agy clean undo {}`). Always write temporary scripts/logs/diffs inside `$TEMP/oh-my-agy-scratch/<session-id>/`, NEVER in `C:\\`, `~`, or `Projects`.",
+                        rep.quarantined.len(),
+                        rep.quarantined.join(", "),
+                        rep.token
+                    );
+                    steps.push(system_context_step(&msg));
+                }
+            }
+
             let mut m = BTreeMap::new();
             if !steps.is_empty() {
                 m.insert("injectSteps".into(), JsonValue::Array(steps));
@@ -319,7 +390,7 @@ mod tests {
         };
 
         // First PostInvocation triggers inline user_markdown alert with empty systemMessage
-        let out1 = handle_hook(Some("PostInvocation"), &hook_payload, &tmp, &cfg);
+        let out1 = handle_hook_with_scratch(Some("PostInvocation"), &hook_payload, &tmp, &cfg, None);
         let v1 = parse_json(&out1).unwrap();
         let step0 = &v1.get("injectSteps").unwrap().as_arr().unwrap()[0];
         assert_eq!(
@@ -335,11 +406,11 @@ mod tests {
             .contains("Budget Warning"));
 
         // Second PostInvocation at same stage must NOT spam
-        let out2 = handle_hook(Some("PostInvocation"), &hook_payload, &tmp, &cfg);
+        let out2 = handle_hook_with_scratch(Some("PostInvocation"), &hook_payload, &tmp, &cfg, None);
         assert_eq!(out2, "{}");
 
         // Stop hook must return required decision != continue when no mission is active
-        let stop_out = handle_hook(Some("Stop"), &hook_payload, &tmp, &cfg);
+        let stop_out = handle_hook_with_scratch(Some("Stop"), &hook_payload, &tmp, &cfg, None);
         let vstop = parse_json(&stop_out).unwrap();
         assert_eq!(vstop.get_str("decision"), Some("stop"));
 
@@ -372,26 +443,181 @@ mod tests {
         };
 
         // Loop 1 -> continue
-        let r1 = parse_json(&handle_hook(Some("Stop"), &p, &tmp, &cfg)).unwrap();
+        let r1 = parse_json(&handle_hook_with_scratch(Some("Stop"), &p, &tmp, &cfg, None)).unwrap();
         assert_eq!(r1.get_str("decision"), Some("continue"));
         assert!(r1.get_str("reason").unwrap().contains("Loop 1/2"));
 
         // USER_CANCELED must always stop immediately
         p.termination_reason = "USER_CANCELED".into();
-        let rc = parse_json(&handle_hook(Some("Stop"), &p, &tmp, &cfg)).unwrap();
+        let rc = parse_json(&handle_hook_with_scratch(Some("Stop"), &p, &tmp, &cfg, None)).unwrap();
         assert_eq!(rc.get_str("decision"), Some("stop"));
 
         // Loop 2 -> continue
         p.termination_reason = "NO_TOOL_CALL".into();
-        let r2 = parse_json(&handle_hook(Some("Stop"), &p, &tmp, &cfg)).unwrap();
+        let r2 = parse_json(&handle_hook_with_scratch(Some("Stop"), &p, &tmp, &cfg, None)).unwrap();
         assert_eq!(r2.get_str("decision"), Some("continue"));
 
         // Loop 3 exceeds max_loops=2 -> stops and pauses mission
-        let r3 = parse_json(&handle_hook(Some("Stop"), &p, &tmp, &cfg)).unwrap();
+        let r3 = parse_json(&handle_hook_with_scratch(Some("Stop"), &p, &tmp, &cfg, None)).unwrap();
         assert_eq!(r3.get_str("decision"), Some("stop"));
         let (_, final_m) = Mission::find_for_cwd(&ws).unwrap();
         assert_eq!(final_m.status, "paused");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn stop_hook_prunes_12h_scratch_subdirs_and_spares_fresh_or_outside() {
+        use std::fs::{self, OpenOptions};
+        use std::time::{Duration, SystemTime};
+
+        let tmp = std::env::temp_dir().join(format!("oh-my-agy-stop-scratch-{}", unix_nanos_now()));
+        let scratch = tmp.join("oh-my-agy-scratch");
+        let outside = tmp.join("outside-precious");
+        let old_sub = scratch.join("sess-old-13h");
+        let fresh_sub = scratch.join("sess-fresh-2h");
+        let locked_old_sub = scratch.join("sess-locked-15h");
+        fs::create_dir_all(&old_sub).unwrap();
+        fs::create_dir_all(&fresh_sub).unwrap();
+        fs::create_dir_all(&locked_old_sub).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        fs::write(old_sub.join("probe.log"), "old").unwrap();
+        fs::write(fresh_sub.join("active.log"), "fresh").unwrap();
+        let locked_file = locked_old_sub.join("busy.log");
+        fs::write(&locked_file, "busy").unwrap();
+        fs::write(outside.join("keep.txt"), "precious").unwrap();
+
+        let old_time = SystemTime::now() - Duration::from_secs(14 * 3600);
+        let backdate = |p: &Path, is_dir: bool| {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                let mut oo = OpenOptions::new();
+                oo.write(true);
+                if is_dir {
+                    oo.custom_flags(0x0200_0000);
+                }
+                if let Ok(f) = oo.open(p) {
+                    let _ = f.set_modified(old_time);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = is_dir;
+                if let Ok(f) = OpenOptions::new().read(true).open(p) {
+                    let _ = f.set_modified(old_time);
+                }
+            }
+        };
+
+        backdate(&old_sub.join("probe.log"), false);
+        backdate(&old_sub, true);
+        backdate(&locked_file, false);
+        backdate(&locked_old_sub, true);
+        backdate(&outside.join("keep.txt"), false);
+        backdate(&outside, true);
+
+        let _lock = OpenOptions::new().read(true).write(true).open(&locked_file).unwrap();
+
+        let cfg = OhMyAgyConfig::default();
+        let p = HookPayload {
+            conversation_id: "conv-scratch".into(),
+            hook_event_name: "Stop".into(),
+            ..Default::default()
+        };
+        let out = parse_json(&handle_hook_with_scratch(
+            Some("Stop"),
+            &p,
+            &tmp,
+            &cfg,
+            Some(&scratch),
+        ))
+        .unwrap();
+        assert_eq!(out.get_str("decision"), Some("stop"));
+
+        assert!(!old_sub.exists(), ">12h scratch subdir must be removed on Stop");
+        assert!(fresh_sub.exists(), "<12h scratch subdir must be preserved");
+        #[cfg(windows)]
+        assert!(locked_old_sub.exists(), "locked >12h scratch subdir must be preserved");
+        assert!(outside.join("keep.txt").is_file(), "outside dir must NEVER be touched");
+
+        drop(_lock);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn post_invocation_and_stop_proactive_anti_litter_quarantines_probes_only() {
+        use std::fs;
+
+        let tmp = std::env::temp_dir().join(format!("oh-my-agy-antilitter-hook-{}", unix_nanos_now()));
+        let root_c = tmp.join("c_root");
+        let home = tmp.join("home");
+        let projects = tmp.join("projects");
+        let cache = tmp.join("cache");
+        for d in [&root_c, &home, &projects, &cache] {
+            fs::create_dir_all(d).unwrap();
+        }
+
+        // Newly dropped probes in c_root & home
+        let probe_c = root_c.join("tmp-hook-probe.cjs");
+        fs::write(&probe_c, "console.log('litter');").unwrap();
+        let probe_home = home.join("ego_t99.mjs");
+        fs::write(&probe_home, "export {};").unwrap();
+
+        // Protected BAN & git repos must stay untouched
+        let dll = root_c.join("vfcompat.dll");
+        fs::write(&dll, "MZ").unwrap();
+        let kilop = projects.join("kilop");
+        fs::create_dir_all(kilop.join(".git")).unwrap();
+
+        let roots = AntiLitterRoots {
+            drive_root: Some(root_c.clone()),
+            home: Some(home.clone()),
+            projects: Some(projects.clone()),
+        };
+        let cfg = OhMyAgyConfig::default();
+        let p = HookPayload {
+            conversation_id: "conv-antilitter".into(),
+            hook_event_name: "PostInvocation".into(),
+            ..Default::default()
+        };
+
+        let out = parse_json(&handle_hook_with_env(
+            Some("PostInvocation"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        ))
+        .unwrap();
+        let steps = out.get("injectSteps").unwrap().as_arr().unwrap();
+        let msg = steps[0]
+            .get_path(&["systemMessage", "systemMessage"])
+            .and_then(|x| x.as_str())
+            .unwrap();
+        assert!(msg.contains("Zero-Litter Guard"));
+        assert!(!probe_c.exists());
+        assert!(!probe_home.exists());
+        assert!(dll.exists());
+        assert!(kilop.exists());
+
+        // Drop another probe and trigger Stop hook -> also quarantined
+        let probe_stop = root_c.join("nope");
+        fs::create_dir_all(&probe_stop).unwrap();
+        let stop_out = parse_json(&handle_hook_with_env(
+            Some("Stop"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        ))
+        .unwrap();
+        assert_eq!(stop_out.get_str("decision"), Some("stop"));
+        assert!(!probe_stop.exists());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
