@@ -295,8 +295,14 @@ pub fn sync_local_plugin(home: &Path) -> Result<usize, String> {
         }
     }
     for src in candidates {
-        if src.join("plugin.json").is_file() {
-            return copy_dir_recursive_if_changed(&src, &dst);
+        let pj = src.join("plugin.json");
+        if pj.is_file() {
+            if let Ok(raw) = fs::read_to_string(&pj) {
+                let ver_marker = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+                if raw.contains(&ver_marker) {
+                    return copy_dir_recursive_if_changed(&src, &dst);
+                }
+            }
         }
     }
     let mut changed = 0usize;
