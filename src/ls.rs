@@ -73,6 +73,25 @@ pub struct LsSnapshot {
     pub omp_rooms: Vec<OmpRoomEntry>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionCounts {
+    pub agy_total: usize,
+    pub agy_live: usize,
+    pub omp_total: usize,
+    pub omp_live: usize,
+}
+
+impl LsSnapshot {
+    pub fn counts(&self) -> SessionCounts {
+        SessionCounts {
+            agy_total: self.agy_sessions.len(),
+            agy_live: self.agy_sessions.iter().filter(|s| s.is_live).count(),
+            omp_total: self.omp_rooms.len(),
+            omp_live: self.omp_rooms.iter().filter(|r| r.is_live).count(),
+        }
+    }
+}
+
 pub fn default_agy_sessions_dirs(home: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![
         home.join(".8sync").join("agy-sessions"),
@@ -788,8 +807,7 @@ pub fn render_snapshot(snap: &LsSnapshot, opts: &LsOptions) -> String {
     }
 
     let now_secs = unix_secs_now();
-    let live_agy = snap.agy_sessions.iter().filter(|s| s.is_live).count();
-    let live_omp = snap.omp_rooms.iter().filter(|r| r.is_live).count();
+    let counts = snap.counts();
     let scope_txt = if opts.show_all {
         "all workspaces".to_string()
     } else {
@@ -803,10 +821,10 @@ pub fn render_snapshot(snap: &LsSnapshot, opts: &LsOptions) -> String {
     ));
     out.push_str(&format!(
         "- **agy sessions**: {} total (**{} live**) · **omp rooms**: {} total (**{} live**)\n\n",
-        snap.agy_sessions.len(),
-        live_agy,
-        snap.omp_rooms.len(),
-        live_omp
+        counts.agy_total,
+        counts.agy_live,
+        counts.omp_total,
+        counts.omp_live
     ));
 
     if snap.agy_sessions.is_empty() {

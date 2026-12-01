@@ -1,6 +1,7 @@
 mod bridge;
 mod clean;
 mod config;
+mod eco;
 mod hooks;
 mod installer;
 mod json;
@@ -103,6 +104,8 @@ COMMANDS:
   clean <subcommand>         Fail-closed workspace & scratch cleaner (alias: `gc`, skill `/agent-clean`)
                              Subcommands: scan [--roots <p>] [--min-age 24h] [--temp-age 6h] [--e2e-age 1h] [--ego-age 7d] [--json|--markdown]
                                           apply --token <8hex> [--hard] | undo <token> | purge-trash [--older-than 7d]
+  eco [options]              Eco disk, conversation DB & WSL2/Docker optimizer (skill `/agy-eco`)
+                             Options: --apply [--delete-backups] --dry-run --json --markdown
   uninstall [--settings-path <file>]
                              Remove oh-my-agy statusLine/title entries from settings.json
   doctor [options]           Check installation, settings.json, config, and ledger health (alias: `status`)
@@ -166,6 +169,7 @@ fn main() {
         "ls" => ls::cmd_ls(rest),
         "agy" => ls::cmd_agy(rest),
         "clean" | "gc" => clean::cmd_clean(rest),
+        "eco" => eco::cmd_eco(rest),
         "uninstall" => cmd_uninstall(rest),
         "doctor" | "status" => cmd_doctor(&data_dir, rest),
         other => {

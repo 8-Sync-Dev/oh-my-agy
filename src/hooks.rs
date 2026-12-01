@@ -1,18 +1,23 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use crate::clean::{
     cleanup_scratch_12h, default_cache_dir, default_scratch_dir, enforce_proactive_anti_litter,
     AntiLitterRoots, ANTI_LITTER_RECENT_WINDOW_SECS,
 };
-use crate::ls::collect_live_session_paths;
-use crate::config::OhMyAgyConfig;
+use crate::config::{home_dir, OhMyAgyConfig};
+use crate::eco::{
+    scan_conversations, should_auto_compact, AUTO_COMPACT_COOLDOWN_SECS,
+    PROACTIVE_SCAN_COOLDOWN_SECS, PROACTIVE_STOP_COOLDOWN_SECS,
+};
 use crate::json::{to_json_compact, JsonValue};
 use crate::ledger::Ledger;
+use crate::ls::collect_live_session_paths;
 use crate::mission::Mission;
 use crate::payload::{HookPayload, TranscriptStats};
 use crate::statusline::{format_tokens, format_usd};
-use crate::time_util::unix_secs_now;
+use crate::time_util::{is_stamp_elapsed, unix_secs_now, write_stamp_secs};
 
 fn system_context_step(msg: &str) -> JsonValue {
     let mut inner = BTreeMap::new();
@@ -97,6 +102,58 @@ fn evaluate_budgets(
     BudgetCheck { stage, reasons }
 }
 
+fn spawn_detached_agy_compact() -> bool {
+    let mut cmd = Command::new("agy");
+    cmd.args(["conversations", "compact", "--yes"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    match cmd.spawn() {
+        Ok(_child) => true,
+        #[cfg(windows)]
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            Command::new("cmd")
+                .args(["/C", "agy", "conversations", "compact", "--yes"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
+pub fn maybe_auto_compact_conversations<F>(
+    cli_dir: &Path,
+    cache_dir: &Path,
+    now_secs: i64,
+    spawner: F,
+) -> bool
+where
+    F: FnOnce() -> bool,
+{
+    let stamp = cache_dir.join("auto-compact.stamp");
+    if !is_stamp_elapsed(&stamp, now_secs, AUTO_COMPACT_COOLDOWN_SECS) {
+        return false;
+    }
+    let stats = scan_conversations(cli_dir, now_secs);
+    if !should_auto_compact(&stats) {
+        return false;
+    }
+    let _ = write_stamp_secs(&stamp, now_secs);
+    spawner()
+}
+
 pub fn handle_hook(
     event_override: Option<&str>,
     payload: &HookPayload,
@@ -106,13 +163,17 @@ pub fn handle_hook(
     let scratch_dir = default_scratch_dir();
     let litter_roots = AntiLitterRoots::default();
     let cache_dir = default_cache_dir();
-    handle_hook_with_env(
+    let cli_dir = home_dir().join(".gemini").join("antigravity-cli");
+    handle_hook_with_full_env(
         event_override,
         payload,
         data_dir,
         cfg,
         Some(&scratch_dir),
         Some((&litter_roots, &cache_dir)),
+        Some(&cache_dir),
+        Some(&cli_dir),
+        spawn_detached_agy_compact,
     )
 }
 
@@ -127,6 +188,7 @@ pub fn handle_hook_with_scratch(
     handle_hook_with_env(event_override, payload, data_dir, cfg, scratch_dir, None)
 }
 
+#[cfg(test)]
 pub fn handle_hook_with_env(
     event_override: Option<&str>,
     payload: &HookPayload,
@@ -135,6 +197,35 @@ pub fn handle_hook_with_env(
     scratch_dir: Option<&Path>,
     anti_litter: Option<(&AntiLitterRoots, &Path)>,
 ) -> String {
+    let cache = anti_litter.map(|(_, c)| c);
+    handle_hook_with_full_env(
+        event_override,
+        payload,
+        data_dir,
+        cfg,
+        scratch_dir,
+        anti_litter,
+        cache,
+        None,
+        || false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn handle_hook_with_full_env<F>(
+    event_override: Option<&str>,
+    payload: &HookPayload,
+    data_dir: &Path,
+    cfg: &OhMyAgyConfig,
+    scratch_dir: Option<&Path>,
+    anti_litter: Option<(&AntiLitterRoots, &Path)>,
+    cache_dir: Option<&Path>,
+    auto_compact_cli_dir: Option<&Path>,
+    compact_spawner: F,
+) -> String
+where
+    F: FnOnce() -> bool,
+{
     let event = event_override
         .filter(|s| !s.is_empty())
         .unwrap_or(&payload.hook_event_name);
@@ -164,14 +255,22 @@ pub fn handle_hook_with_env(
             if let Some(sdir) = scratch_dir {
                 cleanup_scratch_12h(sdir);
             }
+            let now_secs = unix_secs_now();
             if let Some((roots, cache)) = anti_litter {
-                let live_paths = collect_live_session_paths(false);
-                let _ = enforce_proactive_anti_litter(
-                    roots,
-                    cache,
-                    &live_paths,
-                    ANTI_LITTER_RECENT_WINDOW_SECS,
-                );
+                let stop_stamp = cache.join("proactive-stop.stamp");
+                if is_stamp_elapsed(&stop_stamp, now_secs, PROACTIVE_STOP_COOLDOWN_SECS) {
+                    let _ = write_stamp_secs(&stop_stamp, now_secs);
+                    let live_paths = collect_live_session_paths(false);
+                    let _ = enforce_proactive_anti_litter(
+                        roots,
+                        cache,
+                        &live_paths,
+                        ANTI_LITTER_RECENT_WINDOW_SECS,
+                    );
+                }
+            }
+            if let (Some(cache), Some(cli_dir)) = (cache_dir, auto_compact_cli_dir) {
+                let _ = maybe_auto_compact_conversations(cli_dir, cache, now_secs, compact_spawner);
             }
             let check = evaluate_budgets(session_usd, &ledger, cfg);
             let hard_stopped = cfg.budgets.hard_stop && check.stage >= 2;
@@ -324,21 +423,26 @@ pub fn handle_hook_with_env(
             }
 
             if let Some((roots, cache)) = anti_litter {
-                let live_paths = collect_live_session_paths(false);
-                let rep = enforce_proactive_anti_litter(
-                    roots,
-                    cache,
-                    &live_paths,
-                    ANTI_LITTER_RECENT_WINDOW_SECS,
-                );
-                if !rep.quarantined.is_empty() {
-                    let msg = format!(
-                        "[Zero-Litter Guard] Quarantined {} newly dropped probe item(s) ({}) to trash (undo: `oh-my-agy clean undo {}`). Always write temporary scripts/logs/diffs inside `$TEMP/oh-my-agy-scratch/<session-id>/`, NEVER in `C:\\`, `~`, or `Projects`.",
-                        rep.quarantined.len(),
-                        rep.quarantined.join(", "),
-                        rep.token
+                let scan_stamp = cache.join("proactive-scan.stamp");
+                let now_secs = unix_secs_now();
+                if is_stamp_elapsed(&scan_stamp, now_secs, PROACTIVE_SCAN_COOLDOWN_SECS) {
+                    let _ = write_stamp_secs(&scan_stamp, now_secs);
+                    let live_paths = collect_live_session_paths(false);
+                    let rep = enforce_proactive_anti_litter(
+                        roots,
+                        cache,
+                        &live_paths,
+                        ANTI_LITTER_RECENT_WINDOW_SECS,
                     );
-                    steps.push(system_context_step(&msg));
+                    if !rep.quarantined.is_empty() {
+                        let msg = format!(
+                            "[Zero-Litter Guard] Quarantined {} newly dropped probe item(s) ({}) to trash (undo: `oh-my-agy clean undo {}`). Always write temporary scripts/logs/diffs inside `$TEMP/oh-my-agy-scratch/<session-id>/`, NEVER in `C:\\`, `~`, or `Projects`.",
+                            rep.quarantined.len(),
+                            rep.quarantined.join(", "),
+                            rep.token
+                        );
+                        steps.push(system_context_step(&msg));
+                    }
                 }
             }
 
@@ -617,6 +721,176 @@ mod tests {
         .unwrap();
         assert_eq!(stop_out.get_str("decision"), Some("stop"));
         assert!(!probe_stop.exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn post_invocation_and_stop_respect_proactive_scan_stamp_cooldowns() {
+        use std::fs;
+
+        let tmp = std::env::temp_dir().join(format!("oh-my-agy-hook-cooldown-{}", unix_nanos_now()));
+        let root_c = tmp.join("c_root");
+        let home = tmp.join("home");
+        let projects = tmp.join("projects");
+        let cache = tmp.join("cache");
+        for d in [&root_c, &home, &projects, &cache] {
+            fs::create_dir_all(d).unwrap();
+        }
+
+        let roots = AntiLitterRoots {
+            drive_root: Some(root_c.clone()),
+            home: Some(home.clone()),
+            projects: Some(projects.clone()),
+        };
+        let cfg = OhMyAgyConfig::default();
+        let p = HookPayload {
+            conversation_id: "conv-cooldown".into(),
+            hook_event_name: "PostInvocation".into(),
+            ..Default::default()
+        };
+
+        // 1. Fresh scan stamp within < 600s -> PostInvocation skips scan entirely (probe NOT touched)
+        let now = unix_secs_now();
+        write_stamp_secs(&cache.join("proactive-scan.stamp"), now - 120).unwrap();
+        let probe_post = root_c.join("tmp-skip-me.cjs");
+        fs::write(&probe_post, "console.log(1);").unwrap();
+
+        let out_skip = handle_hook_with_env(
+            Some("PostInvocation"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        );
+        assert_eq!(out_skip, "{}");
+        assert!(probe_post.exists(), "probe must stay untouched while <600s cooldown is active");
+
+        // 2. Expired proactive-scan.stamp (>= 600s) -> PostInvocation scans & quarantines probe + updates stamp
+        write_stamp_secs(&cache.join("proactive-scan.stamp"), now - 650).unwrap();
+        let out_scan = parse_json(&handle_hook_with_env(
+            Some("PostInvocation"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        ))
+        .unwrap();
+        assert!(out_scan.get("injectSteps").is_some());
+        assert!(!probe_post.exists(), "probe must be quarantined after >=600s cooldown expiry");
+
+        // 3. Stop stamp within < 60s -> Stop skips anti-litter scan
+        write_stamp_secs(&cache.join("proactive-stop.stamp"), now - 20).unwrap();
+        let probe_stop_skip = root_c.join("nope");
+        fs::create_dir_all(&probe_stop_skip).unwrap();
+        let _ = handle_hook_with_env(
+            Some("Stop"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        );
+        assert!(probe_stop_skip.exists(), "Stop must skip proactive scan while <60s cooldown active");
+
+        // 4. Stop stamp >= 60s -> Stop scans & quarantines probe
+        write_stamp_secs(&cache.join("proactive-stop.stamp"), now - 75).unwrap();
+        let _ = handle_hook_with_env(
+            Some("Stop"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            Some((&roots, &cache)),
+        );
+        assert!(!probe_stop_skip.exists(), "Stop must scan after >=60s cooldown expiry");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn stop_hook_auto_compact_gates_on_count_cooldown_and_precompact_guard() {
+        use std::cell::Cell;
+        use std::fs;
+
+        let tmp = std::env::temp_dir().join(format!("oh-my-agy-autocompact-{}", unix_nanos_now()));
+        let cli_dir = tmp.join("cli");
+        let conv_dir = cli_dir.join("conversations");
+        let pre_dir = cli_dir.join("conversations_precompact");
+        let cache = tmp.join("cache");
+        fs::create_dir_all(&conv_dir).unwrap();
+        fs::create_dir_all(&pre_dir).unwrap();
+        fs::create_dir_all(&cache).unwrap();
+
+        let now = unix_secs_now();
+        let spawn_count = Cell::new(0usize);
+
+        // 1. Under threshold (10 DBs) -> never spawns
+        for i in 0..10 {
+            fs::write(conv_dir.join(format!("{}.db", i)), b"db").unwrap();
+        }
+        assert!(!maybe_auto_compact_conversations(&cli_dir, &cache, now, || {
+            spawn_count.set(spawn_count.get() + 1);
+            true
+        }));
+        assert_eq!(spawn_count.get(), 0);
+        assert!(!cache.join("auto-compact.stamp").exists());
+
+        // 2. Over threshold (301 DBs), no stamp, no precompact bloat -> triggers & writes stamp
+        for i in 10..301 {
+            fs::write(conv_dir.join(format!("{}.db", i)), b"dbdata1234").unwrap();
+        }
+        assert!(maybe_auto_compact_conversations(&cli_dir, &cache, now, || {
+            spawn_count.set(spawn_count.get() + 1);
+            true
+        }));
+        assert_eq!(spawn_count.get(), 1);
+        assert!(cache.join("auto-compact.stamp").is_file());
+
+        // 3. Within 6h cooldown (now + 3600) -> does NOT trigger again
+        assert!(!maybe_auto_compact_conversations(&cli_dir, &cache, now + 3600, || {
+            spawn_count.set(spawn_count.get() + 1);
+            true
+        }));
+        assert_eq!(spawn_count.get(), 1);
+
+        // 4. After 6h cooldown (now + 21601), but precompact already >= half of db_bytes -> skipped!
+        fs::write(pre_dir.join("backup.db"), vec![b'x'; 2000]).unwrap();
+        assert!(!maybe_auto_compact_conversations(&cli_dir, &cache, now + 21_601, || {
+            spawn_count.set(spawn_count.get() + 1);
+            true
+        }));
+        assert_eq!(spawn_count.get(), 1);
+
+        // 5. After removing heavy precompact, Stop hook integration triggers spawner
+        let _ = fs::remove_file(pre_dir.join("backup.db"));
+        let cfg = OhMyAgyConfig::default();
+        let p = HookPayload {
+            conversation_id: "conv-ac".into(),
+            hook_event_name: "Stop".into(),
+            ..Default::default()
+        };
+        // Backdate stamp > 6h ago relative to real wall clock
+        write_stamp_secs(&cache.join("auto-compact.stamp"), unix_secs_now() - 22_000).unwrap();
+        let out = parse_json(&handle_hook_with_full_env(
+            Some("Stop"),
+            &p,
+            &tmp,
+            &cfg,
+            None,
+            None,
+            Some(&cache),
+            Some(&cli_dir),
+            || {
+                spawn_count.set(spawn_count.get() + 1);
+                true
+            },
+        ))
+        .unwrap();
+        assert_eq!(out.get_str("decision"), Some("stop"));
+        assert_eq!(spawn_count.get(), 2);
 
         let _ = fs::remove_dir_all(&tmp);
     }

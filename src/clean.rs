@@ -502,7 +502,7 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn format_age(secs: u64) -> String {
+pub fn format_age(secs: u64) -> String {
     if secs >= 86_400 {
         let d = secs / 86_400;
         let h = (secs % 86_400) / 3600;
@@ -2963,34 +2963,140 @@ fn has_recent_activity(dir: &Path, now: SystemTime, max_age_secs: u64) -> Result
     Ok(false)
 }
 
-pub fn cleanup_scratch_12h(scratch_root: &Path) {
-    let _ = cleanup_scratch_older_than(scratch_root, SCRATCH_STOP_MAX_AGE_SECS);
+#[derive(Debug, Clone, Default)]
+pub struct ScratchPruneReport {
+    pub removed_count: usize,
+    pub removed_bytes: u64,
 }
 
-pub fn cleanup_scratch_older_than(scratch_root: &Path, max_age_secs: u64) -> usize {
-    if !scratch_root.exists() {
-        return 0;
-    }
-    let Ok(root_md) = fs::symlink_metadata(scratch_root) else {
-        return 0;
-    };
-    if !root_md.is_dir() {
-        return 0;
+#[derive(Debug, Clone, Default)]
+pub struct ScratchStats {
+    pub exists: bool,
+    pub total_subdirs: usize,
+    pub total_bytes: u64,
+    pub older_subdirs: usize,
+    pub older_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TrashStats {
+    pub exists: bool,
+    pub total_folders: usize,
+    pub total_bytes: u64,
+    pub older_folders: usize,
+    pub older_bytes: u64,
+}
+
+pub fn inspect_scratch_dir(scratch_root: &Path, older_than_secs: u64) -> ScratchStats {
+    let mut out = ScratchStats::default();
+    if !scratch_root.is_dir() {
+        return out;
     }
     if matches!(is_reparse_or_symlink(scratch_root), Ok(true) | Err(_))
         || matches!(has_reparse_ancestor(scratch_root), Ok(true) | Err(_))
     {
-        return 0;
+        return out;
+    }
+    let Ok(rd) = fs::read_dir(scratch_root) else {
+        return out;
+    };
+    out.exists = true;
+    let now = SystemTime::now();
+    for entry in rd.flatten() {
+        let child = entry.path();
+        let Ok(md) = fs::symlink_metadata(&child) else {
+            continue;
+        };
+        if !md.is_dir() || matches!(is_reparse_or_symlink(&child), Ok(true) | Err(_)) {
+            continue;
+        }
+        let tree = inspect_tree(&child, true, true);
+        out.total_subdirs += 1;
+        out.total_bytes = out.total_bytes.saturating_add(tree.size_bytes);
+        if matches!(has_recent_activity(&child, now, older_than_secs), Ok(false)) {
+            out.older_subdirs += 1;
+            out.older_bytes = out.older_bytes.saturating_add(tree.size_bytes);
+        }
+    }
+    out
+}
+
+pub fn inspect_trash_dir(cache_dir: &Path, older_than_secs: u64) -> TrashStats {
+    let mut out = TrashStats::default();
+    let trash_root = cache_dir.join("trash");
+    if !trash_root.is_dir() {
+        return out;
+    }
+    if matches!(is_reparse_or_symlink(&trash_root), Ok(true) | Err(_))
+        || matches!(has_reparse_ancestor(&trash_root), Ok(true) | Err(_))
+    {
+        return out;
+    }
+    let Ok(rd) = fs::read_dir(&trash_root) else {
+        return out;
+    };
+    out.exists = true;
+    let now = SystemTime::now();
+    for entry in rd.flatten() {
+        let dir = entry.path();
+        let Ok(md) = fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if !md.is_dir() || matches!(is_reparse_or_symlink(&dir), Ok(true) | Err(_)) {
+            continue;
+        }
+        let stats = inspect_tree(&dir, true, true);
+        out.total_folders += 1;
+        out.total_bytes = out.total_bytes.saturating_add(stats.size_bytes);
+        let manifest = dir.join("manifest.jsonl");
+        let qtime = fs::symlink_metadata(&manifest)
+            .and_then(|m| m.modified())
+            .or_else(|_| md.modified())
+            .ok();
+        if age_from_mtime(qtime, now) >= older_than_secs {
+            out.older_folders += 1;
+            out.older_bytes = out.older_bytes.saturating_add(stats.size_bytes);
+        }
+    }
+    out
+}
+
+pub fn cleanup_scratch_12h(scratch_root: &Path) {
+    let _ = cleanup_scratch_older_than_report(scratch_root, SCRATCH_STOP_MAX_AGE_SECS);
+}
+
+#[allow(dead_code)]
+pub fn cleanup_scratch_older_than(scratch_root: &Path, max_age_secs: u64) -> usize {
+    cleanup_scratch_older_than_report(scratch_root, max_age_secs).removed_count
+}
+
+pub fn cleanup_scratch_older_than_report(
+    scratch_root: &Path,
+    max_age_secs: u64,
+) -> ScratchPruneReport {
+    let mut report = ScratchPruneReport::default();
+    if !scratch_root.exists() {
+        return report;
+    }
+    let Ok(root_md) = fs::symlink_metadata(scratch_root) else {
+        return report;
+    };
+    if !root_md.is_dir() {
+        return report;
+    }
+    if matches!(is_reparse_or_symlink(scratch_root), Ok(true) | Err(_))
+        || matches!(has_reparse_ancestor(scratch_root), Ok(true) | Err(_))
+    {
+        return report;
     }
     let Ok(canon_root) = fs::canonicalize(scratch_root) else {
-        return 0;
+        return report;
     };
     let Ok(rd) = fs::read_dir(scratch_root) else {
-        return 0;
+        return report;
     };
 
     let now = SystemTime::now();
-    let mut removed = 0usize;
     for entry in rd.flatten() {
         let child = entry.path();
         let Ok(md) = fs::symlink_metadata(&child) else {
@@ -3015,11 +3121,13 @@ pub fn cleanup_scratch_older_than(scratch_root: &Path, max_age_secs: u64) -> usi
         if is_path_or_descendant_locked(&child, true, true) {
             continue;
         }
+        let sz = inspect_tree(&child, true, true).size_bytes;
         if safe_remove_dir_no_follow(&child).is_ok() {
-            removed += 1;
+            report.removed_count += 1;
+            report.removed_bytes = report.removed_bytes.saturating_add(sz);
         }
     }
-    removed
+    report
 }
 
 fn is_proactive_litter_match(

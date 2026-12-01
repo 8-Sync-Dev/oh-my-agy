@@ -1,4 +1,6 @@
 use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn unix_secs_now() -> i64 {
@@ -245,6 +247,74 @@ pub fn format_countdown(secs: u64) -> String {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct StampStatus {
+    pub path: PathBuf,
+    pub exists: bool,
+    pub timestamp_secs: Option<i64>,
+    pub age_secs: Option<u64>,
+    pub cooldown_secs: u64,
+    pub cooldown_active: bool,
+}
+
+pub fn read_stamp_secs(path: &Path) -> Option<i64> {
+    if let Ok(raw) = fs::read_to_string(path) {
+        if let Ok(ts) = raw.trim().parse::<i64>() {
+            if ts > 0 {
+                return Some(ts);
+            }
+        }
+    }
+    fs::symlink_metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+}
+
+pub fn write_stamp_secs(path: &Path, now_secs: i64) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), unix_nanos_now()));
+    fs::write(&tmp, format!("{}\n", now_secs))?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+pub fn is_stamp_elapsed(path: &Path, now_secs: i64, cooldown_secs: u64) -> bool {
+    let Some(ts) = read_stamp_secs(path) else {
+        return true;
+    };
+    if ts > now_secs + 86_400 {
+        return true;
+    }
+    now_secs.saturating_sub(ts) >= cooldown_secs as i64
+}
+
+pub fn inspect_stamp(path: &Path, now_secs: i64, cooldown_secs: u64) -> StampStatus {
+    let exists = path.is_file();
+    let timestamp_secs = if exists { read_stamp_secs(path) } else { None };
+    let age_secs = timestamp_secs.map(|ts| now_secs.saturating_sub(ts).max(0) as u64);
+    let cooldown_active = match age_secs {
+        Some(age) if timestamp_secs.map(|ts| ts <= now_secs + 86_400).unwrap_or(false) => {
+            age < cooldown_secs
+        }
+        _ => false,
+    };
+    StampStatus {
+        path: path.to_path_buf(),
+        exists,
+        timestamp_secs,
+        age_secs,
+        cooldown_secs,
+        cooldown_active,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +346,25 @@ mod tests {
             countdown_secs_from_rfc3339("2026-11-30T09:34:30Z", expected - 10_080),
             Some(10_080)
         );
+    }
+
+    #[test]
+    fn stamp_cooldown_reads_writes_and_expires() {
+        let dir = std::env::temp_dir().join(format!("oh-my-agy-stamp-{}", unix_nanos_now()));
+        let stamp = dir.join("scan.stamp");
+        let now = 1_796_000_000i64;
+        assert!(is_stamp_elapsed(&stamp, now, 600));
+
+        write_stamp_secs(&stamp, now).unwrap();
+        assert!(!is_stamp_elapsed(&stamp, now + 10, 600));
+        assert!(!is_stamp_elapsed(&stamp, now + 599, 600));
+        assert!(is_stamp_elapsed(&stamp, now + 600, 600));
+
+        let status = inspect_stamp(&stamp, now + 120, 600);
+        assert!(status.exists);
+        assert_eq!(status.age_secs, Some(120));
+        assert!(status.cooldown_active);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

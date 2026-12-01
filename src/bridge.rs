@@ -266,6 +266,7 @@ const BUNDLED_PLUGIN_FILES: &[(&str, &str)] = &[
     ("agents/parallel-implementer.md", include_str!("../plugins/oh-my-agy/agents/parallel-implementer.md")),
     ("agents/verifier-qa.md", include_str!("../plugins/oh-my-agy/agents/verifier-qa.md")),
     ("skills/agent-clean/SKILL.md", include_str!("../plugins/oh-my-agy/skills/agent-clean/SKILL.md")),
+    ("skills/agy-eco/SKILL.md", include_str!("../plugins/oh-my-agy/skills/agy-eco/SKILL.md")),
     ("skills/agy-ls/SKILL.md", include_str!("../plugins/oh-my-agy/skills/agy-ls/SKILL.md")),
     ("skills/cost-hud/SKILL.md", include_str!("../plugins/oh-my-agy/skills/cost-hud/SKILL.md")),
     ("skills/harness-sync/SKILL.md", include_str!("../plugins/oh-my-agy/skills/harness-sync/SKILL.md")),
@@ -797,9 +798,11 @@ mod tests {
 
         let main_plugin = root.join(".gemini/config/plugins/oh-my-agy");
         assert!(main_plugin.join("skills/agent-clean/SKILL.md").is_file());
+        assert!(main_plugin.join("skills/agy-eco/SKILL.md").is_file());
         assert!(main_plugin.join("skills/agy-ls/SKILL.md").is_file());
         let rules_md = fs::read_to_string(main_plugin.join("rules/AGENTS.md")).unwrap();
         assert!(rules_md.contains("Zero-Litter Scratch Rule"));
+        assert!(rules_md.contains("/agy-eco"));
 
         let _ = fs::remove_dir_all(&root);
     }
